@@ -3,6 +3,7 @@ const form = document.querySelector("form"),
   confirmPass = document.querySelector("#confirm-password"),
   inviteInput = document.querySelector("#invite"),
   reveal = document.querySelector("#reveal"),
+  revealConfirm = document.querySelector("#reveal-confirm"),
   tabLogin = document.querySelector("#tab-login"),
   tabRegister = document.querySelector("#tab-register"),
   regFields = document.querySelector("#register-fields"),
@@ -33,16 +34,29 @@ function setMode(next) {
   sub.textContent = reg ? "凭管理员发放的一次性邀请码开通账号" : "使用已有账号登录";
   submit.textContent = reg ? "注册并登录" : "登录";
   err.textContent = "";
+  resetReveal(reveal, pass, "密码");
+  resetReveal(revealConfirm, confirmPass, "确认密码");
 }
 tabLogin.onclick = () => setMode("login");
 tabRegister.onclick = () => setMode("register");
 
-reveal.onclick = () => {
-  const show = pass.type === "password";
-  pass.type = show ? "text" : "password";
-  reveal.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
-  document.querySelector("#slash").style.display = show ? "none" : "block";
-};
+function resetReveal(btn, input, label) {
+  input.type = "password";
+  btn.setAttribute("aria-label", "显示" + label);
+  const slash = btn.querySelector(".slash");
+  if (slash) slash.style.display = "block";
+}
+function bindReveal(btn, input, label) {
+  btn.onclick = () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    btn.setAttribute("aria-label", (show ? "隐藏" : "显示") + label);
+    const slash = btn.querySelector(".slash");
+    if (slash) slash.style.display = show ? "none" : "block";
+  };
+}
+bindReveal(reveal, pass, "密码");
+bindReveal(revealConfirm, confirmPass, "确认密码");
 
 form.onsubmit = async (e) => {
   e.preventDefault();

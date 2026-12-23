@@ -56,19 +56,34 @@
             >
               <path d="M2 12Q12 -3 22 12Q12 27 2 12Z" />
               <circle cx="12" cy="12" r="3.3" />
-              <path id="slash" d="M3 3l18 18" />
+              <path id="slash" class="slash" d="M3 3l18 18" />
             </svg>
           </button>
         </div>
         <div id="register-fields" hidden>
           <label for="confirm-password">确认密码</label>
-          <input
-            id="confirm-password"
-            autocomplete="new-password"
-            type="password"
-            placeholder="请再次输入密码（至少 8 位）"
-            maxlength="128"
-          />
+          <div class="passbox">
+            <input
+              id="confirm-password"
+              autocomplete="new-password"
+              type="password"
+              placeholder="请再次输入密码（至少 8 位）"
+              maxlength="128"
+            /><button type="button" aria-label="显示确认密码" id="reveal-confirm">
+              <svg
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+              >
+                <path d="M2 12Q12 -3 22 12Q12 27 2 12Z" />
+                <circle cx="12" cy="12" r="3.3" />
+                <path class="slash" d="M3 3l18 18" />
+              </svg>
+            </button>
+          </div>
           <label for="invite">一次性邀请码</label>
           <input
             id="invite"
