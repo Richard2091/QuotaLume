@@ -89,9 +89,15 @@ func TestManaged(t *testing.T) {
 }
 
 func TestCronScheduleAndValidation(t *testing.T) {
-	for _, expr := range []string{"", "06:00,16:00", "0 6,16 * * *", "30 8 * * 1-5", "0 */5 * * *", "15 0 1 * *", "0 9 * * 0", "0 9 * * 7"} {
+	for _, expr := range []string{"", "06:00,16:00", "0 6,11,16,21 * * *", "0 6,16 * * *", "30 8 * * 1-5", "0 */5 * * *", "15 0 1 * *", "0 9 * * 0", "0 9 * * 7"} {
 		if !valid(expr) {
 			t.Fatalf("expected valid schedule: %q", expr)
+		}
+	}
+	for _, hr := range []int{6, 11, 16, 21} {
+		ts := time.Date(2026, 12, 23, hr, 0, 12, 0, time.UTC)
+		if due(Account{Schedule: "0 6,11,16,21 * * *"}, ts).IsZero() {
+			t.Fatalf("expected default cron due at %02d:00", hr)
 		}
 	}
 	for _, expr := range []string{"* * * * *", "*/2 * * * *", "60 6 * * *", "0 24 * * *", "0 6 * *", "bad cron"} {

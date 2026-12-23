@@ -159,7 +159,11 @@ func (s *Server) start(i int, slot time.Time) bool {
 				}
 				s.Unlock()
 				if msg == "" {
-					note, e := warm(p, a.Model)
+					warmModel := a.Model
+					if warmModel == "" && len(models) > 0 {
+						warmModel = pickLowestModel(p.Provider, models)
+					}
+					note, e := warm(p, warmModel)
 					if e != nil {
 						msg = "预热失败，请检查命令行工具及登录状态"
 					} else {
@@ -347,7 +351,14 @@ func (s *Server) handler(password, host string) http.Handler {
 			}
 			a = &s.Accounts[i]
 			a.Models = models
-			if a.Model == "" {
+			found := false
+			for _, m := range models {
+				if m.ID == a.Model {
+					found = true
+					break
+				}
+			}
+			if a.Model == "" || !found {
 				a.Model = pickLowestModel(a.Provider, models)
 			}
 			s.version++

@@ -1133,6 +1133,12 @@ details[open] summary {
   top: 100%;
   margin-top: 4px;
 }
+#modal .menu.floating {
+  position: fixed;
+  z-index: 50;
+  margin: 0;
+  box-shadow: 0 14px 36px #17285729;
+}
 #pager {
   gap: 14px;
   justify-content: flex-end;

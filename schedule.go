@@ -8,7 +8,7 @@ import (
 
 const slack = 12 * time.Second
 const grace = 10 * time.Minute
-const defaultWarmupCron = "0 6,16 * * *"
+const defaultWarmupCron = "0 6,11,16,21 * * *"
 
 type cronSpec struct {
 	min, hour, dom, month, dow map[int]bool

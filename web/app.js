@@ -589,7 +589,7 @@ async function send(path, Index, Schedule, extra = {}) {
             : r.status === 429
               ? "距离上次采集不足一分钟"
               : r.status === 400
-                ? "请输入有效的 5 段 Cron（如 0 6,16 * * *）或旧格式时间（如 06:00,16:00）"
+                ? "请输入有效的 5 段 Cron（如 0 6,11,16,21 * * *）或旧格式时间（如 06:00,16:00）"
                 : "请求失败，请稍后再试",
     );
 }
@@ -604,39 +604,77 @@ function modal(a, content) {
   if (!$("dialog").open) $("dialog").showModal();
   update();
 }
+function pickLowestModelJS(list) {
+  if (!list || !list.length) return "";
+  const score = (m) => {
+    const s = ((m.ID || "") + " " + (m.Label || "")).toLowerCase();
+    let base = 45;
+    if (/(flash-lite|flash_lite|nano|lite|micro)/.test(s)) base = 10;
+    else if (/(flash|mini|luna|haiku|spark|hydrogen|small)/.test(s)) base = 20;
+    else if (/(helium|carbon|sol|terra)/.test(s)) base = 30;
+    else if (/sonnet/.test(s)) base = 40;
+    else if (/(neon|astra|pro)/.test(s)) base = 50;
+    else if (/(opus|orchestrator|ultra)/.test(s)) base = 60;
+    let effort = 2;
+    if (/(-low|\(low\))/.test(s)) effort = 0;
+    else if (/(-medium|\(medium\))/.test(s)) effort = 3;
+    else if (/(-high|\(high\))/.test(s)) effort = 6;
+    else if (/(-xhigh|\(xhigh\))/.test(s)) effort = 8;
+    return base + effort;
+  };
+  let best = list[0],
+    bestScore = score(list[0]);
+  for (let i = 1; i < list.length; i++) {
+    const sc = score(list[i]);
+    if (sc <= bestScore) {
+      bestScore = sc;
+      best = list[i];
+    }
+  }
+  return best.ID;
+}
 function openScheduleModal(idx, expr, selectedModel) {
   const a = state.Accounts[idx];
   if (!a) return;
   const list = a.Models || [];
-  const hasSelected =
-    !selectedModel || list.some((m) => m.ID === selectedModel);
-  const opts =
-    '<option value="" ' +
-    (!selectedModel ? "selected" : "") +
-    ">自动（使用最低消耗模型）</option>" +
-    list
-      .map(
-        (m) =>
-          '<option value="' +
-          esc(m.ID) +
-          '" ' +
-          (m.ID === selectedModel ? "selected" : "") +
-          ">" +
-          esc(m.Label && m.Label !== m.ID ? m.Label + " · " + m.ID : m.ID) +
-          "</option>",
-      )
-      .join("") +
-    (!hasSelected
-      ? '<option value="' +
-        esc(selectedModel) +
-        '" selected>' +
-        esc(selectedModel) +
-        "（当前）</option>"
-      : "");
+  let opts = "";
+  if (list.length) {
+    const effective = selectedModel || pickLowestModelJS(list);
+    const hasSelected = list.some((m) => m.ID === effective);
+    opts =
+      list
+        .map(
+          (m) =>
+            '<option value="' +
+            esc(m.ID) +
+            '" ' +
+            (m.ID === effective ? "selected" : "") +
+            ">" +
+            esc(m.Label || m.ID) +
+            "</option>",
+        )
+        .join("") +
+      (!hasSelected && effective
+        ? '<option value="' +
+          esc(effective) +
+          '" selected>' +
+          esc(effective) +
+          "（当前）</option>"
+        : "");
+  } else if (selectedModel) {
+    opts =
+      '<option value="' +
+      esc(selectedModel) +
+      '" selected>' +
+      esc(selectedModel) +
+      "</option>";
+  } else {
+    opts = '<option value="" selected>请先点击「刷新模型列表」获取</option>';
+  }
   const presets = [
-    ["每天 06:00 & 16:00", "0 6,16 * * *"],
-    ["每天 3 次", "0 7,13,19 * * *"],
-    ["工作日 08:00", "0 8 * * 1-5"],
+    ["默认（6/11/16/21）", "0 6,11,16,21 * * *"],
+    ["早晚（6/16）", "0 6,16 * * *"],
+    ["工作日 8 点", "0 8 * * 1-5"],
     ["关闭", ""],
   ]
     .map(
@@ -650,7 +688,7 @@ function openScheduleModal(idx, expr, selectedModel) {
     .join("");
   modal(
     a,
-    '<h2>定时预热配置</h2><label>预热计划（Cron 表达式）<input id="sched-expr" aria-label="定时预热计划" placeholder="0 6,16 * * *" maxlength="64" value="' +
+    '<h2>定时预热配置</h2><label>预热计划（Cron 表达式）<input id="sched-expr" aria-label="定时预热计划" placeholder="0 6,11,16,21 * * *" maxlength="64" value="' +
       esc(expr || "") +
       '"></label><div class="cron-presets">' +
       presets +
@@ -660,7 +698,7 @@ function openScheduleModal(idx, expr, selectedModel) {
       opts +
       "</select><p>" +
       (list.length
-        ? "已加载 " + list.length + " 个可用模型，预热统一使用低推理强度。"
+        ? "已加载 " + list.length + " 个真实可用模型，默认选中最低级并低推理执行。"
         : "尚未拉取模型列表，点击上方按钮获取真实可用模型。") +
       "</p><p>支持标准 5 段 Cron（分 时 日 月 周，每日最多 24 次）或旧格式 <code>06:00,16:00</code>，清空即关闭。时区 " +
       esc(state.Zone) +
@@ -908,7 +946,7 @@ document.addEventListener("click", async (e) => {
             ? '<label class="toggle"><input type="checkbox" id="enabled" ' +
               (a.Disabled ? "" : "checked") +
               ">启用采集和已设置的计划</label>"
-            : "<p>创建后自动弹出登录窗口；登录完成将自动拉取可用模型并默认选择最低消耗模型，同时配置默认预热 Cron（<code>0 6,16 * * *</code>）。</p>") +
+            : "<p>创建后自动弹出登录窗口；登录完成将自动拉取可用模型并默认选择最低级模型，同时配置默认预热 Cron（<code>0 6,11,16,21 * * *</code>）。</p>") +
           (a?.Managed
             ? '<button type="button" class="outline full" data-oauth="' +
               i +

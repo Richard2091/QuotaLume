@@ -5,9 +5,37 @@ function enhance(select, above = false) {
   const label = document.createElement("summary"),
     menu = document.createElement("div");
   menu.className = "menu";
+  const inDialog = Boolean(select.closest("dialog"));
+  if (inDialog) menu.classList.add("floating");
   box.append(label, menu);
   select.hidden = true;
   select.after(box);
+  function positionMenu() {
+    if (!inDialog || !box.open) return;
+    const rect = label.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUp = spaceBelow < 220 && spaceAbove > spaceBelow;
+    const maxH = Math.min(
+      300,
+      Math.max(140, (openUp ? spaceAbove : spaceBelow) - 8),
+    );
+    menu.style.left = rect.left + "px";
+    menu.style.width = rect.width + "px";
+    menu.style.maxHeight = maxH + "px";
+    if (openUp) {
+      menu.style.top = "auto";
+      menu.style.bottom = window.innerHeight - rect.top + 4 + "px";
+      menu.style.transformOrigin = "bottom";
+    } else {
+      menu.style.bottom = "auto";
+      menu.style.top = rect.bottom + 4 + "px";
+      menu.style.transformOrigin = "top";
+    }
+  }
+  if (inDialog) {
+    box.addEventListener("toggle", positionMenu);
+  }
   function draw() {
     const active = select.selectedOptions[0];
     label.innerHTML =
@@ -79,6 +107,14 @@ document.addEventListener("focusin", (e) => {
   for (const d of document.querySelectorAll("details[open]"))
     if (!d.contains(e.target)) d.open = false;
 });
+function closeFloatingPickers(e) {
+  for (const d of document.querySelectorAll("dialog details.picker[open]")) {
+    if (e && e.target instanceof Node && d.contains(e.target)) continue;
+    d.open = false;
+  }
+}
+window.addEventListener("resize", () => closeFloatingPickers());
+document.addEventListener("scroll", closeFloatingPickers, true);
 let current = 1,
   size = [5, 10, 20, 50].includes(Number(localStorage.pageSize))
     ? Number(localStorage.pageSize)
