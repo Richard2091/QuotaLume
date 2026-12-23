@@ -398,8 +398,8 @@ function layout() {
   table.style.setProperty(
     "--cols",
     [
-      "1.2fr",
-      ...["1.16fr", "1.16fr", ".75fr", ".53fr"].filter(
+      "1.5fr",
+      ...["1.16fr", "1.16fr", ".85fr", ".53fr"].filter(
         (_, i) => !hidden.includes(i),
       ),
       "128px",

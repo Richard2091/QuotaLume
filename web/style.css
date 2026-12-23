@@ -41,7 +41,7 @@ body {
     color 0.35s;
 }
 .wrap {
-  width: min(1140px, 92%);
+  width: min(1710px, 94%);
   margin: auto;
 }
 header {
@@ -72,7 +72,7 @@ strong {
 }
 nav {
   height: 100%;
-  margin-left: 6%;
+  margin-left: clamp(24px, 4%, 64px);
   gap: 20px;
 }
 button {
@@ -220,7 +220,7 @@ dialog {
 }
 .row {
   display: grid;
-  grid-template-columns: 1.2fr 1.16fr 1.16fr 0.75fr 0.53fr 80px;
+  grid-template-columns: 1.5fr 1.16fr 1.16fr 0.85fr 0.53fr 128px;
   align-items: center;
   gap: 20px;
   padding: 14px 24px;
