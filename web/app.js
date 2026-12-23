@@ -232,7 +232,9 @@ function row(a, i) {
     refresh +
     '</button><button data-detail="' +
     i +
-    '">详情</button></div></div>'
+    '">详情</button><button data-user="' +
+    i +
+    '">管理</button></div></div>'
   );
 }
 let query = "",
@@ -355,7 +357,7 @@ function layout() {
       ...["1.16fr", "1.16fr", ".75fr", ".53fr"].filter(
         (_, i) => !hidden.includes(i),
       ),
-      "80px",
+      "128px",
     ].join(" "),
   );
   localStorage.setItem("hiddenV1", JSON.stringify(hidden));
@@ -395,7 +397,7 @@ function rows() {
     data.map(({ a, i }) => row(a, i)).join("") ||
     (filter === 3
       ? '<div class="title">Claude 暂未接入，当前不支持额度采集与预热。</div>'
-      : '<div class="title">没有匹配的账号，可在「账号管理」中新增</div>');
+      : '<div class="title">没有匹配的账号，请调整筛选或点击「新增账号」</div>');
   $("#count").textContent =
     "显示 " + data.length + " / " + state.Accounts.length + " 个账号";
   update();
@@ -418,10 +420,10 @@ function render() {
     $$(".period i").map((el) => [el.dataset.key, el.style.width]),
   );
   const all = state.Accounts;
-  $("#mode").textContent = state.Demo ? "演示模式" : "本地服务";
+  $("#mode").textContent = state.Demo ? "演示模式" : "服务在线";
   $("#top").innerHTML =
     "<div><h1>" +
-    ["额度总览", "定时预热", "运行记录", "账号管理"][page] +
+    ["额度总览", "定时预热", "运行记录"][page] +
     "</h1><p>" +
     [
       "每 " +
@@ -430,12 +432,9 @@ function render() {
         date(Math.max(0, ...all.map((a) => a.Checked))),
       "每天按 " + esc(state.Zone) + " 时间执行，消耗真实额度",
       "最近 200 条记录 · " + esc(state.Zone),
-      state.Demo
-        ? "演示模式仅模拟账号操作，不会登录或调用模型"
-        : "在独立目录登录官方工具，完成后启用采集",
     ][page] +
     "</p></div>" +
-    (page === 3 ? '<button data-add class="primary">＋ 新增账号</button>' : "");
+    (page === 0 ? '<button data-add class="primary">＋ 新增账号</button>' : "");
   if (page === 0) {
     const focused = document.activeElement.id === "search",
       caret = $("#search")?.selectionStart;
@@ -502,28 +501,6 @@ function render() {
             '">设置计划</button></div>',
         )
         .join("") +
-      "</article>";
-  } else if (page === 3) {
-    $("#view").innerHTML =
-      "<article>" +
-      (all
-        .map(
-          (a, i) =>
-            '<div class="row list">' +
-            identity(a) +
-            "<div><b>" +
-            (a.Disabled ? "暂停中" : a.Problem ? "采集异常" : "已启用") +
-            "</b><p>" +
-            esc(a.Model || "默认模型") +
-            '</p></div><div class="actions"><button data-user="' +
-            i +
-            '">管理</button>' +
-            (a.Managed
-              ? '<button class="warn" data-delete="' + i + '">移除</button>'
-              : "") +
-            "</div></div>",
-        )
-        .join("") || '<div class="title">还没有账号，请先新增账号。</div>') +
       "</article>";
   } else {
     $("#view").innerHTML =
@@ -685,7 +662,10 @@ document.addEventListener("click", async (e) => {
           esc(a?.Binding || "") +
           '">' +
           (a ? "保存设置" : "创建账号") +
-          "</button>",
+          "</button>" +
+          (a?.Managed
+            ? '<button class="remove" data-delete="' + i + '">移除账号</button>'
+            : ""),
       );
       if (!a)
         $("#provider").onchange = (e) => {
@@ -693,6 +673,7 @@ document.addEventListener("click", async (e) => {
         };
     }
     if ("delete" in d) {
+      $("dialog").close();
       const a = all[d.delete];
       modal(
         a,
@@ -716,6 +697,11 @@ document.addEventListener("click", async (e) => {
         Purge: $("#purge")?.checked,
       });
       $("dialog").close();
+      if (i < 0) {
+        filter = 0;
+        query = selectedStatus = selectedGroup = "";
+        sort = 0;
+      }
       toast(
         del
           ? "账号已移除"

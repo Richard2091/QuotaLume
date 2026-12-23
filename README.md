@@ -25,7 +25,7 @@ chmod +x quotalume-linux-amd64
 
 ## 账号管理
 
-可先用 `{"Profiles":[],"Interval":30,"Zone":"Asia/Shanghai"}` 启动空面板。在「账号管理」中新建 ChatGPT 或 Antigravity 账号，填写昵称、分组和可选的预热模型。Claude 仅提供未接入标识。新账号初始暂停，管理窗口显示独立目录编号。用服务用户在配置文件所在目录的 `profiles/<编号>` 内设置 HOME、CODEX_HOME 和 XDG_CONFIG_HOME，参照下节完成官方登录，再启用账号。仅支持可信管理员使用。
+可先用 `{"Profiles":[],"Interval":30,"Zone":"Asia/Shanghai"}` 启动空面板。点击总览右上角「新增账号」，创建 ChatGPT 或 Antigravity 账号，填写昵称、分组和可选的预热模型。Claude 仅提供未接入标识。新账号初始暂停，账号行的「管理」弹窗显示独立目录编号。用服务用户在配置文件所在目录的 `profiles/<编号>` 内设置 HOME、CODEX_HOME 和 XDG_CONFIG_HOME，参照下节完成官方登录，再启用账号。仅支持可信管理员使用。
 
 面板托管账号可以改名、暂停和移除。移除默认保留主目录，另行勾选才会永久清理该账号目录。已有事件仍按 200 条上限保留。静态配置的账号请在配置文件中增删、改名。备份时应一起保护状态文件和 profiles 目录。
 

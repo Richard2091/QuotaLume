@@ -966,3 +966,16 @@ code {
     font-size: 12px;
   }
 }
+dialog button.remove {
+  margin: 12px auto 0;
+  color: var(--amber);
+}
+#results .actions button {
+  padding: 7px;
+  white-space: nowrap;
+}
+@media (max-width: 680px) {
+  #results .actions button {
+    padding: 6px 4px;
+  }
+}
