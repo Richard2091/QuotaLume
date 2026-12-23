@@ -1211,6 +1211,115 @@ details[open] summary {
   font-size: 13px;
   white-space: nowrap;
 }
+.oauth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 12px 0 14px;
+}
+.oauth-tabs button {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.oauth-tabs button.on {
+  background: var(--soft);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.oauth-box {
+  margin-top: 10px;
+}
+.oauth-box small {
+  margin: 12px 0 6px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.oauth-url {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 92px;
+  overflow: auto;
+  word-break: break-all;
+  user-select: all;
+}
+.oauth-code {
+  background: var(--soft);
+  border: 1px solid var(--blue);
+  color: var(--blue);
+  border-radius: 12px;
+  padding: 14px;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  user-select: all;
+}
+.oauth-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.outline {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 10px;
+  padding: 9px 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.outline:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.outline.full {
+  width: 100%;
+  margin: 10px 0 6px;
+}
+.oauth-input {
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  width: 100%;
+  resize: vertical;
+  margin: 6px 0 8px;
+}
+.oauth-ok {
+  background: var(--mint);
+  color: var(--green);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-top: 12px;
+}
+.oauth-ok p {
+  color: inherit;
+  margin: 6px 0 0;
+}
+.cli-fallback {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cli-fallback summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
 @media (max-width: 680px) {
   #pager {
     gap: 8px;

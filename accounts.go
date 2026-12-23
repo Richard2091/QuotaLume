@@ -68,6 +68,10 @@ func (s *Server) manage(path string, r request) int {
 			if os.MkdirAll(filepath.Dir(home), 0700) != nil || os.Mkdir(home, 0700) != nil {
 				return 500
 			}
+			if os.MkdirAll(filepath.Join(home, ".codex"), 0700) != nil || os.MkdirAll(filepath.Join(home, ".config"), 0700) != nil {
+				os.RemoveAll(home)
+				return 500
+			}
 			created = home
 		}
 		a := Account{Name: r.Name, Provider: r.Provider, Binding: id, Managed: true, Disabled: true, Group: r.Group, Model: r.Model}
@@ -91,6 +95,9 @@ func (s *Server) manage(path string, r request) int {
 		s.event(a, "账号设置已更新")
 	case "/remove":
 		a := s.Accounts[i]
+		if s.oauthActiveLocked("") {
+			return 409
+		}
 		if !a.Managed || r.Name != a.Name {
 			return 400
 		}
@@ -107,7 +114,7 @@ func (s *Server) manage(path string, r request) int {
 		s.State = old
 		s.config.Profiles = profiles
 		if created != "" {
-			os.Remove(created)
+			os.RemoveAll(created)
 		}
 		return 500
 	}

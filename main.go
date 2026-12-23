@@ -62,6 +62,7 @@ type Server struct {
 	zone    *time.Location
 	gate    chan struct{}
 	version int64
+	oauth   *oauthSession
 }
 
 func (s *Server) save() error {
@@ -114,7 +115,7 @@ func (s *Server) start(i int, slot time.Time) bool {
 		return false
 	}
 	scheduled := !slot.IsZero()
-	if a.Disabled {
+	if a.Disabled || s.oauthActiveLocked(a.Binding) {
 		return false
 	}
 	s.version++
@@ -236,6 +237,9 @@ func (s *Server) handler(password, host string) http.Handler {
 			return
 		}
 		if r.Method == "GET" {
+			if s.handleOAuth(w, r) {
+				return
+			}
 			if r.URL.Path == "/state" {
 				s.Lock()
 				defer s.Unlock()
@@ -264,6 +268,9 @@ func (s *Server) handler(password, host string) http.Handler {
 		}
 		if r.Method != "POST" || r.Header.Get("X-QuotaLume") != "1" {
 			fail(403)
+			return
+		}
+		if s.handleOAuth(w, r) {
 			return
 		}
 		var req request

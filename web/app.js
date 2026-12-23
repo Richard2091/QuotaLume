@@ -620,9 +620,203 @@ function modal(a, content) {
     svg("M6 6l12 12M18 6L6 18") +
     "</button></div>" +
     content;
-  $("dialog").showModal();
+  if (!$("dialog").open) $("dialog").showModal();
   update();
 }
+let oauthTimer = null,
+  oauthState = { index: -1, binding: "", mode: "oauth", session: null, sig: "" };
+function stopOAuthPoll() {
+  if (oauthTimer) {
+    clearInterval(oauthTimer);
+    oauthTimer = null;
+  }
+}
+function cancelActiveOAuth() {
+  const s = oauthState.session;
+  oauthState.session = null;
+  oauthState.sig = "";
+  if (s?.Active && s.ID) {
+    fetch("/oauth/cancel", {
+      method: "POST",
+      headers: { "X-QuotaLume": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ ID: s.ID }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+}
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(label);
+    return;
+  } catch {}
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.append(ta);
+  ta.select();
+  try {
+    document.execCommand("copy");
+    toast(label);
+  } catch {
+    toast("复制失败，请手动选中复制");
+  }
+  ta.remove();
+}
+async function oauthReq(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "X-QuotaLume": "1", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (r.status === 401) {
+    location.replace("/login");
+    throw Error("登录已过期");
+  }
+  if (!r.ok) {
+    const msg = (await r.text()).trim();
+    throw Error(msg || "登录请求失败，请稍后重试");
+  }
+  return r.status === 204 ? null : r.json();
+}
+function renderOAuthModal(force = false) {
+  const a = state.Accounts[oauthState.index];
+  if (!a || a.Binding !== oauthState.binding) return;
+  const s = oauthState.session;
+  const sig = s
+    ? [s.ID, s.Status, s.Mode, s.AuthURL, s.UserCode, s.Message].join("|")
+    : "loading|" + oauthState.mode;
+  if (!force && sig === oauthState.sig) return;
+  oauthState.sig = sig;
+  const tabs =
+    a.Provider === "codex"
+      ? '<div class="oauth-tabs">' +
+        '<button type="button" class="' +
+        (oauthState.mode === "oauth" ? "on" : "") +
+        '" data-oauth-mode="oauth">OAuth 链接 + 回调</button>' +
+        '<button type="button" class="' +
+        (oauthState.mode === "device" ? "on" : "") +
+        '" data-oauth-mode="device">设备码登录</button></div>'
+      : "";
+  let body = "";
+  if (!s || s.Status === "starting") {
+    body =
+      '<div class="oauth-box"><p>' +
+      esc(s?.Message || "正在服务器内生成 OAuth 登录链接…") +
+      "</p></div>";
+  } else if (s.Status === "ready" && s.NeedsInput) {
+    const ph =
+      a.Provider === "codex"
+        ? "粘贴浏览器跳转后的完整回调 URL（http://localhost:1455/auth/callback?...）"
+        : "粘贴授权码或完整回调 URL";
+    body =
+      '<div class="oauth-box"><small>第一步：复制服务器生成的 OAuth 链接</small>' +
+      '<div class="oauth-url">' +
+      esc(s.AuthURL) +
+      '</div><div class="oauth-row"><button type="button" class="outline" data-copy-url>复制 OAuth 链接</button>' +
+      '<button type="button" class="outline" data-oauth-restart>重新生成</button></div>' +
+      "<p>请在隔离的干净浏览器（配合代理）中打开上方链接并完成授权，避免暴露本地环境。</p>" +
+      '<small>第二步：回填授权结果</small><textarea id="oauth-input" class="oauth-input" rows="3" placeholder="' +
+      ph +
+      '"></textarea><p id="error" class="warn"></p>' +
+      '<button type="button" class="primary" data-oauth-submit>提交授权</button></div>';
+  } else if (s.Status === "ready" && !s.NeedsInput) {
+    body =
+      '<div class="oauth-box"><small>第一步：在干净浏览器中打开验证链接</small>' +
+      '<div class="oauth-url">' +
+      esc(s.AuthURL) +
+      '</div><div class="oauth-row"><button type="button" class="outline" data-copy-url>复制验证链接</button></div>' +
+      '<small>第二步：输入一次性设备码</small><div class="oauth-code">' +
+      esc(s.UserCode) +
+      '</div><div class="oauth-row"><button type="button" class="outline" data-copy-code>复制设备码</button>' +
+      '<button type="button" class="outline" data-oauth-restart>重新生成</button></div>' +
+      "<p>在干净浏览器完成授权后，页面会自动检测登录成功。</p></div>";
+  } else if (s.Status === "submitting") {
+    body =
+      '<div class="oauth-box"><p>' +
+      esc(s.Message || "正在验证授权并保存凭据…") +
+      '</p><button type="button" class="primary" disabled>验证中…</button></div>';
+  } else if (s.Status === "succeeded") {
+    body =
+      '<div class="oauth-ok"><b>官方登录成功</b><p>凭据已保存至服务器独立账号目录。</p></div>' +
+      (a.Disabled
+        ? '<button type="button" class="primary" data-oauth-enable>立即启用并刷新额度</button>'
+        : '<button type="button" class="primary" data-oauth-refresh>立即刷新额度</button>');
+  } else {
+    body =
+      '<div class="oauth-box"><p class="warn">' +
+      esc(s.Message || "登录未完成或已取消，请重试") +
+      '</p><button type="button" class="primary" data-oauth-restart>重新生成链接</button></div>';
+  }
+  modal(a, "<h2>服务器 OAuth 登录</h2>" + tabs + body);
+}
+function startOAuthPoll() {
+  stopOAuthPoll();
+  oauthTimer = setInterval(async () => {
+    if (!$("dialog").open || !oauthState.session) {
+      stopOAuthPoll();
+      return;
+    }
+    const st = oauthState.session.Status;
+    if (st !== "starting" && st !== "ready" && st !== "submitting") {
+      stopOAuthPoll();
+      return;
+    }
+    try {
+      const r = await fetch(
+        "/oauth/status?binding=" + encodeURIComponent(oauthState.binding),
+      );
+      if (r.status === 401) {
+        stopOAuthPoll();
+        location.replace("/login");
+        return;
+      }
+      if (!r.ok) return;
+      const v = await r.json();
+      if (v.ID && v.ID === oauthState.session?.ID) {
+        oauthState.session = v;
+        renderOAuthModal();
+        if (!v.Active) stopOAuthPoll();
+      }
+    } catch {}
+  }, 1500);
+}
+async function startOAuthFlow(index, mode = "oauth") {
+  const a = state.Accounts[index];
+  if (!a) return;
+  stopOAuthPoll();
+  oauthState = {
+    index,
+    binding: a.Binding,
+    mode: a.Provider === "codex" ? mode : "oauth",
+    session: null,
+    sig: "",
+  };
+  renderOAuthModal(true);
+  try {
+    const v = await oauthReq("/oauth/start", {
+      Index: index,
+      Binding: a.Binding,
+      Mode: oauthState.mode,
+    });
+    if (oauthState.binding !== a.Binding) return;
+    oauthState.session = v;
+    renderOAuthModal(true);
+    if (v.Active) startOAuthPoll();
+  } catch (err) {
+    oauthState.session = {
+      Status: "failed",
+      Message: err.message,
+      Active: false,
+    };
+    renderOAuthModal(true);
+  }
+}
+$("dialog").addEventListener("close", () => {
+  stopOAuthPoll();
+  cancelActiveOAuth();
+});
 $$("nav button").forEach(
   (b, i) =>
     (b.onclick = () => {
@@ -669,22 +863,25 @@ document.addEventListener("click", async (e) => {
             ? '<label class="toggle"><input type="checkbox" id="enabled" ' +
               (a.Disabled ? "" : "checked") +
               ">启用采集和已设置的计划</label>"
-            : "<p>新账号默认暂停，登录后请在管理中启用。</p>") +
-          (a?.Managed && !state.Demo
-            ? "<p>在服务主机上使用官方工具登录，账号目录编号</p><code>" +
-              esc(a.Binding) +
-              "</code><p>请在服务主机的独立账号目录中执行</p><code>" +
-              (a.Provider === "codex"
-                ? "codex login --device-auth"
-                : "agy login --no-browser") +
-              "</code>"
+            : "<p>创建后将自动弹出服务器 OAuth 登录窗口，完成登录后再启用采集。</p>") +
+          (a?.Managed
+            ? '<button type="button" class="outline full" data-oauth="' +
+              i +
+              '">网页 OAuth 登录 / 重新登录</button>' +
+              (!state.Demo
+                ? '<details class="cli-fallback"><summary>终端登录备用信息</summary><p>账号目录编号</p><code>' +
+                  esc(a.Binding) +
+                  "</code><p>或通过主机脚本执行</p><code>/srv/cloudcone/services/quotalume/login.sh " +
+                  esc(a.Binding) +
+                  "</code></details>"
+                : "")
             : "") +
           '<p id="error" class="warn"></p><button class="primary" data-commit="' +
           i +
           '" data-key="' +
           esc(a?.Binding || "") +
           '">' +
-          (a ? "保存设置" : "创建账号") +
+          (a ? "保存设置" : "创建并去登录") +
           "</button>" +
           (a?.Managed
             ? '<button class="remove" data-delete="' + i + '">移除账号</button>'
@@ -708,9 +905,77 @@ document.addEventListener("click", async (e) => {
           '">确认移除</button>',
       );
     }
+    if ("oauth" in d) {
+      await startOAuthFlow(+d.oauth, "oauth");
+      return;
+    }
+    if ("oauthMode" in d) {
+      await startOAuthFlow(oauthState.index, d.oauthMode);
+      return;
+    }
+    if ("oauthRestart" in d) {
+      await startOAuthFlow(oauthState.index, oauthState.mode);
+      return;
+    }
+    if ("copyUrl" in d) {
+      if (oauthState.session?.AuthURL)
+        await copyText(oauthState.session.AuthURL, "已复制 OAuth 链接");
+      return;
+    }
+    if ("copyCode" in d) {
+      if (oauthState.session?.UserCode)
+        await copyText(oauthState.session.UserCode, "已复制设备码");
+      return;
+    }
+    if ("oauthSubmit" in d) {
+      const val = ($("#oauth-input")?.value || "").trim();
+      if (!val) {
+        if ($("#error")) $("#error").textContent = "请先粘贴授权码或回调 URL";
+        return;
+      }
+      b.disabled = true;
+      if ($("#error")) $("#error").textContent = "";
+      try {
+        const v = await oauthReq("/oauth/submit", {
+          ID: oauthState.session?.ID,
+          Binding: oauthState.binding,
+          Input: val,
+        });
+        oauthState.session = v;
+        renderOAuthModal(true);
+        if (v.Active) startOAuthPoll();
+        else stopOAuthPoll();
+      } catch (err) {
+        b.disabled = false;
+        if ($("#error")) $("#error").textContent = err.message;
+      }
+      return;
+    }
+    if ("oauthEnable" in d || "oauthRefresh" in d) {
+      const idx = oauthState.index,
+        acc = state.Accounts[idx];
+      if (!acc) return;
+      if ("oauthEnable" in d) {
+        await send("/account", idx, undefined, {
+          Binding: acc.Binding,
+          Name: acc.Name,
+          Group: acc.Group,
+          Model: acc.Model,
+          Disabled: false,
+        });
+      }
+      await send("/refresh", idx);
+      $("dialog").close();
+      toast(
+        "oauthEnable" in d ? "账号已启用并开始采集额度" : "已加入刷新队列",
+      );
+      await load();
+      return;
+    }
     if ("commit" in d || "remove" in d) {
       const i = +(d.commit ?? d.remove),
-        del = "remove" in d;
+        del = "remove" in d,
+        createdName = i < 0 ? $("#nickname").value.trim() : "";
       await send(del ? "/remove" : i < 0 ? "/add" : "/account", i, undefined, {
         Binding: d.key,
         Name: del ? all[i].Name : $("#nickname").value,
@@ -727,14 +992,16 @@ document.addEventListener("click", async (e) => {
         query = selectedStatus = selectedGroup = "";
         sort = 0;
       }
-      toast(
-        del
-          ? "账号已移除"
-          : i < 0
-            ? "账号已创建，请在管理中查看登录信息"
-            : "设置已保存",
-      );
       await load();
+      if (i < 0) {
+        const nextIdx = state.Accounts.findIndex((x) => x.Name === createdName);
+        if (nextIdx >= 0) {
+          toast("账号已创建，正在生成服务器 OAuth 链接");
+          await startOAuthFlow(nextIdx, "oauth");
+          return;
+        }
+      }
+      toast(del ? "账号已移除" : i < 0 ? "账号已创建" : "设置已保存");
     }
     if ("sort" in d) {
       current = 1;
