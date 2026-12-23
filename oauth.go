@@ -657,6 +657,7 @@ func (s *Server) submitOAuth(id, binding, input string) (oauthView, int, string)
 		s.Unlock()
 		return oauthView{}, 400, "请粘贴完整的 http://localhost:" + port + path + "?... 回调地址"
 	}
+	port := sess.callbackURL.Port()
 	done := sess.done
 	sess.status = "submitting"
 	sess.message = "已提交回调地址，正在换取凭据"
@@ -664,8 +665,16 @@ func (s *Server) submitOAuth(id, binding, input string) (oauthView, int, string)
 
 	client := http.Client{
 		Timeout: 10 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return http.ErrUseLastResponse
+			}
+			h := req.URL.Hostname()
+			if req.URL.Scheme != "http" || (h != "127.0.0.1" && h != "localhost") || req.URL.Port() != port {
+				return http.ErrUseLastResponse
+			}
+			req.URL.Host = "127.0.0.1:" + port
+			return nil
 		},
 	}
 	resp, err := client.Get(target)
@@ -681,6 +690,16 @@ func (s *Server) submitOAuth(id, binding, input string) (oauthView, int, string)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		s.Lock()
+		if s.oauth == sess && sess.status == "submitting" {
+			sess.status = "ready"
+			sess.message = "已生成 OAuth 链接，请在干净浏览器中登录后粘贴完整回调 URL"
+		}
+		s.Unlock()
+		return oauthView{}, 400, "回调校验未通过（可能链接已过期或已使用），请重新生成链接后再试"
+	}
 
 	waitDone(done, 8*time.Second)
 	s.Lock()

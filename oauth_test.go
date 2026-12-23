@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -248,18 +250,29 @@ python3 - <<'PY'
 import http.server, sys
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        ok = self.path.startswith("/auth/callback?code=cb-secret")
-        self.send_response(200 if ok else 400)
+        if self.path.startswith("/auth/callback?code=cb-secret"):
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{self.server.server_address[1]}/success?ok=1")
+            self.end_headers()
+            return
+        if self.path.startswith("/success?ok=1"):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+            self.server.done = True
+            return
+        self.send_response(400)
         self.end_headers()
-        self.wfile.write(b"ok" if ok else b"bad")
-        self.server.done = ok
     def log_message(self, *a): pass
 s = http.server.HTTPServer(("127.0.0.1", 0), H)
 s.done = False
 port = s.server_address[1]
 sys.stderr.write(f"https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A{port}%2Fauth%2Fcallback&state=s\n")
 sys.stderr.flush()
-s.handle_request()
+for _ in range(3):
+    s.handle_request()
+    if s.done:
+        break
 sys.exit(0 if s.done else 1)
 PY
 `
@@ -312,4 +325,87 @@ PY
 	}
 	time.Sleep(100 * time.Millisecond)
 	s.cancelOAuth(v.ID)
+}
+
+func TestCodexCallbackRedirectsAndErrors(t *testing.T) {
+	// 1. Follow same-port loopback redirect (/auth/callback -> http://localhost:<port>/success)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	var gotSuccess atomic.Bool
+	var gotBadRedirect atomic.Bool
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/auth/callback", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("code") {
+		case "ok":
+			http.Redirect(w, r, "http://localhost:"+strings.Split(ln.Addr().String(), ":")[1]+"/success?ok=1", http.StatusFound)
+		case "ext":
+			http.Redirect(w, r, "http://127.0.0.1:18109/should-not-follow", http.StatusFound)
+		default:
+			http.Error(w, "invalid", http.StatusBadRequest)
+		}
+	})
+	mux.HandleFunc("/success", func(w http.ResponseWriter, r *http.Request) {
+		gotSuccess.Store(true)
+		w.WriteHeader(200)
+	})
+	mux.HandleFunc("/should-not-follow", func(w http.ResponseWriter, r *http.Request) {
+		gotBadRedirect.Store(true)
+		w.WriteHeader(200)
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	defer srv.Close()
+
+	cbURL, _ := url.Parse("http://127.0.0.1:" + strings.Split(ln.Addr().String(), ":")[1] + "/auth/callback")
+	_ = port
+
+	newSess := func() (*Server, *oauthSession) {
+		done := make(chan struct{})
+		close(done)
+		s := &Server{file: filepath.Join(t.TempDir(), "state")}
+		s.Accounts = []Account{{Name: "gpt", Provider: "codex", Binding: "0123456789abcdef0123456789abcdef", Managed: true, Disabled: true}}
+		sess := &oauthSession{
+			id:          "sess1",
+			binding:     s.Accounts[0].Binding,
+			provider:    "codex",
+			mode:        "oauth",
+			status:      "ready",
+			needsInput:  true,
+			callbackURL: cbURL,
+			done:        done,
+		}
+		s.oauth = sess
+		return s, sess
+	}
+
+	// Same-port redirect followed
+	s, sess := newSess()
+	if _, code, msg := s.submitOAuth(sess.id, sess.binding, "http://localhost:"+cbURL.Port()+"/auth/callback?code=ok&state=1"); code != 200 {
+		t.Fatalf("expected 200, got %d %s", code, msg)
+	}
+	if !gotSuccess.Load() {
+		t.Fatal("expected same-port /success redirect to be followed")
+	}
+
+	// External / cross-port redirect NOT followed
+	s, sess = newSess()
+	if _, code, msg := s.submitOAuth(sess.id, sess.binding, "http://localhost:"+cbURL.Port()+"/auth/callback?code=ext&state=1"); code != 200 {
+		t.Fatalf("expected 200 without following cross-port redirect, got %d %s", code, msg)
+	}
+	if gotBadRedirect.Load() {
+		t.Fatal("cross-port redirect must not be followed")
+	}
+
+	// >=400 callback response returns 400 and restores session to ready (not stuck in submitting)
+	s, sess = newSess()
+	if _, code, _ := s.submitOAuth(sess.id, sess.binding, "http://localhost:"+cbURL.Port()+"/auth/callback?code=bad&state=1"); code != 400 {
+		t.Fatalf("expected 400 on bad callback, got %d", code)
+	}
+	if sess.status != "ready" {
+		t.Fatalf("expected session reverted to ready, got %s", sess.status)
+	}
 }
