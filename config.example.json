@@ -1,0 +1,8 @@
+{
+  "Interval": 30,
+  "Zone": "Asia/Shanghai",
+  "Profiles": [
+    {"Name": "工作账号", "Provider": "codex", "Home": "/var/lib/quotalume/work"},
+    {"Name": "设计账号", "Provider": "gemini", "Home": "/var/lib/quotalume/design"}
+  ]
+}

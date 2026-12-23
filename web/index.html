@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>QuotaLume · 额度中心</title
+  ><link rel="stylesheet" href="/style.css" /><link rel="icon" href="data:," />
+  <header>
+    <div class="wrap bar">
+      <strong
+        ><svg width="34" height="34" viewBox="0 0 40 40">
+          <rect width="40" height="40" rx="13" fill="#425eff" />
+          <path
+            d="M8 25Q22 -6 32 21M10 30Q22 4 30 27M16 31Q22 16 26 31"
+            fill="none"
+            stroke="white"
+            stroke-width="3"
+            stroke-linecap="round"
+          /></svg
+        >QuotaLume</strong
+      >
+      <nav>
+        <button class="on">总览</button><button>定时预热</button
+        ><button>运行记录</button>
+      </nav>
+      <span id="mode"></span
+      ><button id="theme" aria-label="切换明暗主题"></button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div id="top"></div>
+    <section id="view"></section>
+  </main>
+  <dialog><div id="modal"></div></dialog>
+  <aside role="status"></aside>
+  <script src="/app.js"></script>
+</html>

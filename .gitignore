@@ -1,0 +1,13 @@
+*.exe
+*.test
+*.state
+*.state.tmp
+*.json
+!config.example.json
+.env*
+/quotalume
+/dist/
+/profiles/
+/check.cjs
+/small.png
+/node_modules/

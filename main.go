@@ -1,0 +1,415 @@
+package main
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	_ "time/tzdata"
+)
+
+//go:embed web/*
+var assets embed.FS
+
+type Profile struct{ Name, Provider, Home string }
+type Config struct {
+	Profiles []Profile
+	Interval int
+	Zone     string
+}
+type Sample struct {
+	At     int64
+	Limits []Limit
+}
+type Event struct {
+	At         int64
+	Name, Text string
+}
+type Account struct {
+	Binding                                    string
+	Name, Provider, Schedule, LastRun, Problem string
+	Checked                                    int64
+	History                                    []Sample
+	Busy                                       bool
+}
+type State struct {
+	Accounts []Account
+	Events   []Event
+	Demo     bool
+	Zone     string
+	Interval int
+}
+type Server struct {
+	sync.Mutex
+	State
+	config  Config
+	file    string
+	zone    *time.Location
+	gate    chan struct{}
+	version int64
+}
+
+func (s *Server) save() error {
+	if s.Demo {
+		return nil
+	}
+	b, e := json.Marshal(s.State)
+	if e != nil {
+		return e
+	}
+	if e = os.WriteFile(s.file+".tmp", b, 0600); e != nil {
+		return e
+	}
+	return os.Rename(s.file+".tmp", s.file)
+}
+func (s *Server) event(a *Account, text string) {
+	s.Events = append([]Event{{time.Now().Unix(), a.Name, text}}, s.Events...)
+	if len(s.Events) > 200 {
+		s.Events = s.Events[:200]
+	}
+}
+func (a *Account) record(t int64, l []Limit) {
+	a.History = append(a.History, Sample{t, l})
+	if len(a.History) > 672 {
+		a.History = a.History[len(a.History)-672:]
+	}
+}
+func smallest(l []Limit) Limit {
+	x := l[0]
+	for _, v := range l[1:] {
+		if v.Left < x.Left {
+			x = v
+		}
+	}
+	return x
+}
+func compare(before, after []Limit) string {
+	for _, x := range before {
+		for _, y := range after {
+			if x.Name == y.Name && y.Reset > x.Reset && y.Reset > time.Now().Unix() {
+				return fmt.Sprintf("预热完成，%s 重置时间变化 %d → %d", x.Name, x.Reset, y.Reset)
+			}
+		}
+	}
+	return "预热完成，未观察到重置时间推迟"
+}
+func (s *Server) start(i int, scheduled bool) bool {
+	a := &s.Accounts[i]
+	if a.Busy {
+		return false
+	}
+	if scheduled {
+		a.LastRun = time.Now().In(s.zone).Format("2006-01-02 15:04")
+		if s.save() != nil {
+			a.Problem = "无法保存任务状态"
+			return false
+		}
+	}
+	s.version++
+	oldStatus := alert(*a)
+	a.Busy = true
+	go func() {
+		s.gate <- struct{}{}
+		defer func() { <-s.gate }()
+		var l []Limit
+		var err error
+		msg := "额度采集成功"
+		if s.Demo {
+			time.Sleep(650 * time.Millisecond)
+			s.Lock()
+			l = slices.Clone(a.History[len(a.History)-1].Limits)
+			s.Unlock()
+			msg = "演示数据已刷新"
+		} else {
+			p := s.config.Profiles[i]
+			l, err = probe(p)
+			if scheduled && err == nil {
+				switch {
+				case smallest(l).Left <= 0:
+					msg = "已跳过预热，存在耗尽的额度"
+				case warm(p) != nil:
+					msg = "预热失败，请检查命令行工具及登录状态"
+				default:
+					before := l
+					s.Lock()
+					a.record(time.Now().Unix(), before)
+					s.Unlock()
+					time.Sleep(4 * time.Second)
+					l, err = probe(p)
+					if err == nil {
+						msg = compare(before, l)
+					} else {
+						msg = "预热已执行，复查失败"
+					}
+				}
+			}
+		}
+		s.Lock()
+		defer s.Unlock()
+		s.version++
+		a.Busy = false
+		a.Checked = time.Now().Unix()
+		a.Problem = ""
+		if err != nil {
+			a.Problem = "采集失败，请检查工具版本和登录状态"
+			if msg == "额度采集成功" {
+				msg = a.Problem
+			}
+		} else {
+			a.record(a.Checked, l)
+		}
+		s.event(a, msg)
+		if status := alert(*a); !s.Demo && os.Getenv("QL_SMTP_HOST") != "" && status != oldStatus && !(oldStatus == "" && status == "正常") {
+			go func(snapshot Account) {
+				if notify(snapshot, status) != nil {
+					log.Print("邮件发送失败，请检查邮件配置")
+				}
+			}(*a)
+		}
+		if s.save() != nil {
+			a.Problem = "状态写入失败"
+			log.Print(a.Problem)
+		}
+	}()
+	return true
+}
+func valid(str string) bool {
+	if str == "" {
+		return true
+	}
+	times := strings.Split(str, ",")
+	if len(times) > 4 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, v := range times {
+		_, e := time.Parse("15:04", v)
+		if len(v) != 5 || e != nil || seen[v] {
+			return false
+		}
+		seen[v] = true
+	}
+	return true
+}
+func (s *Server) tick(now time.Time) {
+	s.Lock()
+	defer s.Unlock()
+	if s.Demo {
+		return
+	}
+	now = now.In(s.zone)
+	for i, a := range s.Accounts {
+		scheduled := slices.Contains(strings.Split(a.Schedule, ","), now.Format("15:04")) && a.LastRun != now.Format("2006-01-02 15:04")
+		if scheduled || now.Unix()-a.Checked >= int64(s.Interval*60) {
+			s.start(i, scheduled)
+		}
+	}
+}
+func (s *Server) handler(password, host string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		fail := func(n int) { http.Error(w, http.StatusText(n), n) }
+		if r.Host != host && r.Host != strings.Replace(host, "127.0.0.1", "localhost", 1) {
+			fail(403)
+			return
+		}
+		if password != "" {
+			_, pass, ok := r.BasicAuth()
+			if !ok || subtle.ConstantTimeCompare([]byte(pass), []byte(password)) != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="QuotaLume"`)
+				fail(401)
+				return
+			}
+		}
+		if r.Method == "GET" {
+			if r.URL.Path == "/state" {
+				s.Lock()
+				defer s.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				tag := fmt.Sprintf("\"%d\"", s.version)
+				w.Header().Set("ETag", tag)
+				if r.Header.Get("If-None-Match") == tag {
+					w.WriteHeader(304)
+					return
+				}
+				json.NewEncoder(w).Encode(s.State)
+				return
+			}
+			path := r.URL.Path
+			if path == "/" {
+				path = "/index.html"
+			}
+			b, e := assets.ReadFile("web" + path)
+			if e != nil {
+				fail(404)
+				return
+			}
+			w.Header().Set("Content-Type", map[string]string{".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript"}[filepath.Ext(path)])
+			w.Write(b)
+			return
+		}
+		if r.Method != "POST" || r.Header.Get("X-QuotaLume") != "1" {
+			fail(403)
+			return
+		}
+		var req struct {
+			Index    *int
+			Schedule string
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil || req.Index == nil {
+			fail(400)
+			return
+		}
+		s.Lock()
+		defer s.Unlock()
+		i := *req.Index
+		if i < 0 || i >= len(s.Accounts) {
+			fail(400)
+			return
+		}
+		a := &s.Accounts[i]
+		switch r.URL.Path {
+		case "/refresh":
+			if !s.Demo && time.Now().Unix()-a.Checked < 60 {
+				fail(429)
+				return
+			}
+			if !s.start(i, false) {
+				fail(409)
+				return
+			}
+		case "/schedule":
+			if !valid(req.Schedule) {
+				fail(400)
+				return
+			}
+			old := a.Schedule
+			s.version++
+			a.Schedule = req.Schedule
+			if s.save() != nil {
+				a.Schedule = old
+				fail(500)
+				return
+			}
+		default:
+			fail(404)
+			return
+		}
+		w.WriteHeader(204)
+	})
+}
+func (s *Server) setup(c Config, demo bool) {
+	s.version = time.Now().UnixNano()
+	s.config = c
+	s.gate = make(chan struct{}, 1)
+	zone, e := time.LoadLocation(c.Zone)
+	if e != nil || c.Zone == "" || c.Interval < 5 {
+		log.Fatal("时区错误或采集间隔小于五分钟")
+	}
+	s.zone = zone
+	s.Zone = c.Zone
+	s.Interval = c.Interval
+	s.Demo = demo
+	var old State
+	if !demo {
+		b, e := os.ReadFile(s.file)
+		if e == nil {
+			if json.Unmarshal(b, &old) != nil || old.Demo {
+				log.Fatal("状态文件异常")
+			}
+			s.Events = old.Events
+		} else if !os.IsNotExist(e) {
+			log.Fatal(e)
+		}
+	}
+	names := map[string]bool{}
+	homes := map[string]bool{}
+	for i, p := range c.Profiles {
+		if p.Name == "" || names[p.Name] || (p.Provider != "codex" && p.Provider != "gemini") {
+			log.Fatal("请检查账号名称和平台")
+		}
+		names[p.Name] = true
+		a := Account{Name: p.Name, Provider: p.Provider}
+		if demo {
+			s.seed(&a, i)
+		} else {
+			h, e := filepath.EvalSymlinks(p.Home)
+			if e != nil || !filepath.IsAbs(h) || homes[h] {
+				log.Fatal("账号需要独立且已存在的绝对目录")
+			}
+			homes[h] = true
+			a.Binding = fmt.Sprintf("%x", sha256.Sum256([]byte(h)))
+			for _, prev := range old.Accounts {
+				if prev.Name == a.Name && prev.Provider == a.Provider && prev.Binding == a.Binding && valid(prev.Schedule) {
+					a = prev
+					a.Busy = false
+				}
+			}
+		}
+		s.Accounts = append(s.Accounts, a)
+	}
+}
+func (s *Server) seed(a *Account, i int) {
+	now := time.Now().Unix()
+	a.Checked = now - int64(30+i*65)
+	if i == 0 {
+		a.Schedule = "06:00,16:00"
+	}
+	for j := 24; j >= 0; j-- {
+		at := a.Checked - int64(j*3600)
+		v := min(100, []int{86, 72, 38, 94}[i]+(j*3+i)%13-i)
+		label := ""
+		if a.Provider == "gemini" {
+			label = "Gemini · "
+		}
+		a.record(at, []Limit{{label + "5 小时", v, now + int64([]int{2460, 4980, 8100, 12660}[i])}, {label + "每周", min(100, []int{64, 88, 57, 82}[i]+j/3), now + 145000 + int64(i*72000)}})
+	}
+	s.Events = append(s.Events, Event{a.Checked, a.Name, "额度采集成功"})
+}
+func main() {
+	demo := flag.Bool("demo", false, "使用虚构数据")
+	port := flag.Int("port", 8787, "回环端口")
+	file := flag.String("config", "config.json", "配置文件")
+	flag.Parse()
+	c := Config{Interval: 30, Zone: "Asia/Shanghai"}
+	if *demo {
+		c.Profiles = []Profile{{"晨光工作室", "codex", ""}, {"星轨实验室", "gemini", ""}, {"个人开发", "codex", ""}, {"设计空间", "gemini", ""}}
+	} else {
+		b, e := os.ReadFile(*file)
+		if e != nil || json.Unmarshal(b, &c) != nil || len(c.Profiles) == 0 {
+			log.Fatal("请检查配置文件，或使用 -demo 预览")
+		}
+	}
+	if !*demo && len(os.Getenv("QL_PASSWORD")) < 12 {
+		log.Fatal("真实模式需要至少 12 字节的 QL_PASSWORD")
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", *port)
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &Server{file: *file + ".state"}
+	s.setup(c, *demo)
+	go func() {
+		for {
+			s.tick(time.Now())
+			time.Sleep(10 * time.Second)
+		}
+	}()
+	log.Print("http://" + addr)
+	srv := http.Server{Addr: addr, Handler: s.handler(os.Getenv("QL_PASSWORD"), addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
+	log.Fatal(srv.Serve(listener))
+}
