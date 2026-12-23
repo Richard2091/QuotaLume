@@ -642,9 +642,6 @@ button.sort:hover {
 #results .row {
   padding-block: 18px;
 }
-#results .row:last-child {
-  border-radius: 0 0 14px 14px;
-}
 #results .row:hover {
   box-shadow: inset 3px 0 var(--blue);
 }
