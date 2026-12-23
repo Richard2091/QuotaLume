@@ -427,14 +427,13 @@ function render() {
   $("#mode").textContent = state.Demo ? "演示模式" : "服务在线";
   $("#top").innerHTML =
     "<div><h1>" +
-    ["额度总览", "定时预热", "运行记录"][page] +
+    ["额度总览", "运行记录"][page] +
     "</h1><p>" +
     [
       "每 " +
         state.Interval +
         " 分钟采集 · 最近更新 " +
         date(Math.max(0, ...all.map((a) => a.Checked))),
-      "每天按 " + esc(state.Zone) + " 时间执行，消耗真实额度",
       "最近 200 条记录 · " + esc(state.Zone),
     ][page] +
     "</p></div>" +
@@ -494,32 +493,6 @@ function render() {
       $("#search").setSelectionRange(caret, caret);
     }
     rows();
-  } else if (page === 1) {
-    $("#view").innerHTML =
-      '<article><div class="title"><h2>每日计划</h2><small>' +
-      (state.Demo
-        ? "演示设置仅在本次服务运行期间保留，不执行任务"
-        : "任一窗口耗尽时自动跳过") +
-      "</small></div>" +
-      all
-        .map(
-          (a, i) =>
-            '<div class="row list">' +
-            identity(a) +
-            '<span class="sched-meta">' +
-            (a.Schedule
-              ? isCron(a.Schedule)
-                ? "<code>" + esc(a.Schedule) + "</code>"
-                : esc(a.Schedule.replaceAll(",", "  ·  "))
-              : "未启用") +
-            ' <small class="planBadge">' +
-            esc(a.Model || "自动最低") +
-            '</small></span><button data-edit="' +
-            i +
-            '">配置预热</button></div>',
-        )
-        .join("") +
-      "</article>";
   } else {
     $("#view").innerHTML =
       '<article><div class="title"><h2>采集与预热</h2></div>' +
