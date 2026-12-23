@@ -395,13 +395,13 @@ function layout() {
   columns.forEach((_, i) =>
     table.classList.toggle("hide" + i, hidden.includes(i)),
   );
+  const nameCol =
+    hidden.includes(0) && hidden.includes(1) ? "1fr" : "minmax(230px, 310px)";
   table.style.setProperty(
     "--cols",
     [
-      "1.5fr",
-      ...["1.16fr", "1.16fr", ".85fr", ".53fr"].filter(
-        (_, i) => !hidden.includes(i),
-      ),
+      nameCol,
+      ...["1fr", "1fr", "168px", "84px"].filter((_, i) => !hidden.includes(i)),
       "128px",
     ].join(" "),
   );

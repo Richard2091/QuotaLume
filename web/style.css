@@ -220,7 +220,7 @@ dialog {
 }
 .row {
   display: grid;
-  grid-template-columns: 1.5fr 1.16fr 1.16fr 0.85fr 0.53fr 128px;
+  grid-template-columns: minmax(230px, 310px) 1fr 1fr 168px 84px 128px;
   align-items: center;
   gap: 20px;
   padding: 14px 24px;
@@ -500,7 +500,6 @@ aside.show {
 .period {
   display: grid;
   gap: 10px;
-  padding-right: 12px;
 }
 .pair {
   display: flex;
@@ -888,7 +887,7 @@ code {
 @media (min-width: 681px) {
   #table .row {
     grid-template-columns: var(--cols);
-    gap: 12px;
+    gap: 32px;
   }
 }
 @media (min-width: 681px) and (max-width: 880px) {
@@ -897,7 +896,7 @@ code {
     display: flex;
   }
   #table .row {
-    gap: 6px;
+    gap: 14px;
   }
 }
 @media (max-width: 1060px) {
