@@ -33,6 +33,7 @@ type oauthView struct {
 
 type oauthSession struct {
 	id          string
+	owner       string
 	binding     string
 	provider    string
 	mode        string
@@ -210,10 +211,10 @@ func (s *Server) oauthActiveLocked(binding string) bool {
 	return binding == "" || s.oauth.binding == binding
 }
 
-func (s *Server) oauthStatus(binding string) oauthView {
+func (s *Server) oauthStatus(who actor, binding string) oauthView {
 	s.Lock()
 	defer s.Unlock()
-	if s.oauth == nil {
+	if s.oauth == nil || s.oauth.owner != who.Username {
 		return oauthView{}
 	}
 	if binding != "" && s.oauth.binding != binding {
@@ -259,9 +260,12 @@ func waitDone(done chan struct{}, d time.Duration) {
 	}
 }
 
-func (s *Server) cancelOAuth(id string) {
+func (s *Server) cancelOAuth(who actor, id string) {
 	s.Lock()
-	done := s.cancelOAuthLocked(id)
+	var done chan struct{}
+	if s.oauth != nil && s.oauth.owner == who.Username {
+		done = s.cancelOAuthLocked(id)
+	}
 	s.Unlock()
 	waitDone(done, 3*time.Second)
 }
@@ -276,18 +280,31 @@ func (s *Server) accountByBindingLocked(binding string) *Account {
 }
 
 func (s *Server) startOAuth(index int, binding, mode string) (oauthView, int, string) {
+	return s.startOAuthAs(actor{Username: "admin", Admin: true}, index, binding, mode)
+}
+
+func (s *Server) startOAuthAs(who actor, index int, binding, mode string) (oauthView, int, string) {
 	if mode == "" {
 		mode = "oauth"
 	}
 	s.Lock()
-	if index < 0 || index >= len(s.Accounts) {
+	resolvedIdx := s.findAccountIndexLocked(binding, index)
+	if resolvedIdx < 0 {
 		s.Unlock()
 		return oauthView{}, 400, "账号不存在"
 	}
-	a := s.Accounts[index]
+	a := s.Accounts[resolvedIdx]
 	if a.Binding != binding {
 		s.Unlock()
 		return oauthView{}, 409, "账号已变化，请刷新后重试"
+	}
+	owner := a.Owner
+	if owner == "" {
+		owner = "admin"
+	}
+	if owner != who.Username {
+		s.Unlock()
+		return oauthView{}, 403, "无权操作其他用户的账号"
 	}
 	if !a.Managed {
 		s.Unlock()
@@ -305,6 +322,10 @@ func (s *Server) startOAuth(index int, binding, mode string) (oauthView, int, st
 		s.Unlock()
 		return oauthView{}, 400, "不支持的登录方式"
 	}
+	if s.oauth != nil && s.oauth.isActive() && s.oauth.owner != who.Username {
+		s.Unlock()
+		return oauthView{}, 409, "当前有其他用户正在进行 OAuth 登录，请稍后重试"
+	}
 	prevDone := s.cancelOAuthLocked("")
 	s.Unlock()
 
@@ -321,6 +342,7 @@ func (s *Server) startOAuth(index int, binding, mode string) (oauthView, int, st
 		demoCtx, demoCancel := context.WithCancel(context.Background())
 		sess := &oauthSession{
 			id:         sessID,
+			owner:      who.Username,
 			binding:    a.Binding,
 			provider:   a.Provider,
 			mode:       mode,
@@ -378,11 +400,12 @@ func (s *Server) startOAuth(index int, binding, mode string) (oauthView, int, st
 	}
 
 	s.Lock()
-	if index >= len(s.config.Profiles) || s.Accounts[index].Binding != binding {
+	curIdx := s.findAccountIndexLocked(binding, index)
+	if curIdx < 0 || curIdx >= len(s.config.Profiles) || s.Accounts[curIdx].Binding != binding {
 		s.Unlock()
 		return oauthView{}, 409, "账号已变化，请刷新后重试"
 	}
-	p := s.config.Profiles[index]
+	p := s.config.Profiles[curIdx]
 	s.Unlock()
 
 	if err := os.MkdirAll(filepath.Join(p.Home, ".codex"), 0700); err != nil {
@@ -435,6 +458,7 @@ func (s *Server) startOAuth(index int, binding, mode string) (oauthView, int, st
 
 	sess := &oauthSession{
 		id:         sessID,
+		owner:      who.Username,
 		binding:    a.Binding,
 		provider:   a.Provider,
 		mode:       mode,
@@ -588,6 +612,10 @@ func (s *Server) startOAuth(index int, binding, mode string) (oauthView, int, st
 }
 
 func (s *Server) submitOAuth(id, binding, input string) (oauthView, int, string) {
+	return s.submitOAuthAs(actor{Username: "admin", Admin: true}, id, binding, input)
+}
+
+func (s *Server) submitOAuthAs(who actor, id, binding, input string) (oauthView, int, string) {
 	input = strings.TrimSpace(input)
 	if input == "" {
 		return oauthView{}, 400, "请输入授权码或完整回调 URL"
@@ -601,6 +629,10 @@ func (s *Server) submitOAuth(id, binding, input string) (oauthView, int, string)
 	if sess == nil || sess.id != id || sess.binding != binding || sess.status != "ready" || !sess.needsInput {
 		s.Unlock()
 		return oauthView{}, 409, "当前登录会话已失效，请重新生成链接"
+	}
+	if sess.owner != who.Username {
+		s.Unlock()
+		return oauthView{}, 403, "无权操作其他用户的登录会话"
 	}
 
 	if sess.demo {
@@ -726,10 +758,10 @@ func (s *Server) submitOAuth(id, binding, input string) (oauthView, int, string)
 	return v, 200, ""
 }
 
-func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request, who actor) bool {
 	if r.Method == "GET" && r.URL.Path == "/oauth/status" {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(s.oauthStatus(r.URL.Query().Get("binding")))
+		_ = json.NewEncoder(w).Encode(s.oauthStatus(who, r.URL.Query().Get("binding")))
 		return true
 	}
 	if r.Method != "POST" {
@@ -750,7 +782,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request) bool {
 			http.Error(w, "请求参数无效", 400)
 			return true
 		}
-		v, code, msg := s.startOAuth(*req.Index, req.Binding, req.Mode)
+		v, code, msg := s.startOAuthAs(who, *req.Index, req.Binding, req.Mode)
 		if code != 200 {
 			http.Error(w, msg, code)
 			return true
@@ -773,7 +805,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request) bool {
 			http.Error(w, "请求参数无效或内容过长", 400)
 			return true
 		}
-		v, code, msg := s.submitOAuth(req.ID, req.Binding, req.Input)
+		v, code, msg := s.submitOAuthAs(who, req.ID, req.Binding, req.Input)
 		if code != 200 {
 			http.Error(w, msg, code)
 			return true
@@ -791,7 +823,7 @@ func (s *Server) handleOAuth(w http.ResponseWriter, r *http.Request) bool {
 			ID string
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req)
-		s.cancelOAuth(req.ID)
+		s.cancelOAuth(who, req.ID)
 		w.WriteHeader(204)
 		return true
 	}

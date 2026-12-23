@@ -460,16 +460,255 @@ function sortButton(label, id) {
     "</button>"
   );
 }
+let adminData = null,
+  adminUserFilter = "",
+  mustChangePrompted = false;
+async function loadAdmin() {
+  if (!state?.Admin) return;
+  try {
+    const r = await fetch("/admin/overview");
+    if (r.status === 401) {
+      location.replace("/login");
+      return;
+    }
+    if (!r.ok) {
+      toast("加载管理后台失败");
+      return;
+    }
+    adminData = await r.json();
+    if (page === 2) renderAdmin();
+  } catch {
+    toast("无法连接管理接口");
+  }
+}
+async function adminPost(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "X-QuotaLume": "1", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (r.status === 401) {
+    location.replace("/login");
+    throw Error("登录已过期");
+  }
+  if (!r.ok) {
+    const msg = (await r.text()).trim();
+    throw Error(msg || "操作失败，请稍后重试");
+  }
+  return r.status === 204 ? null : r.json();
+}
+function openPasswordModal(forced = false) {
+  modal(
+    null,
+    "<h2>" +
+      (forced ? "请先修改临时密码" : "修改密码") +
+      '</h2><p>新密码需 8-128 位字符，修改后其他设备会话将失效。</p><label>当前密码<input id="old-pass" type="password" autocomplete="current-password" placeholder="请输入当前密码"></label><label>新密码<input id="new-pass" type="password" autocomplete="new-password" placeholder="请设置新密码（至少 8 位）"></label><label>确认新密码<input id="new-pass2" type="password" autocomplete="new-password" placeholder="请再次输入新密码"></label><p id="error" class="warn"></p><button type="button" class="primary" data-save-pass>确认修改</button>',
+  );
+  if (forced) {
+    $("#modal h2").textContent = "请先修改临时密码";
+  } else {
+    $("#modal .line h2").textContent = "账户安全";
+  }
+}
+function renderAdmin() {
+  if (!adminData) {
+    $("#view").innerHTML = '<article><div class="title"><h2>正在加载管理后台…</h2></div></article>';
+    return;
+  }
+  const users = adminData.Users || [];
+  const invites = adminData.Invites || [];
+  const accs = (adminData.Accounts || []).filter(
+    (x) => !adminUserFilter || x.Owner === adminUserFilter,
+  );
+  const invRows =
+    invites
+      .map((inv) => {
+        const used = !!inv.UsedBy;
+        const st = used
+          ? '<span class="dot">已使用 · ' + esc(inv.UsedBy) + "</span>"
+          : inv.Revoked
+            ? '<span class="dot badge-muted">已作废</span>'
+            : '<span class="dot warn">未使用</span>';
+        return (
+          '<div class="admin-row">' +
+          '<code class="inv-code">' +
+          esc(inv.Code) +
+          "</code>" +
+          "<span>配额 " +
+          inv.MaxAccounts +
+          " 个" +
+          (inv.Note ? " · " + esc(inv.Note) : "") +
+          "</span>" +
+          st +
+          '<div class="actions">' +
+          (!used && !inv.Revoked
+            ? '<button type="button" class="outline mini" data-copy-inv="' +
+              esc(inv.Code) +
+              '">复制</button><button type="button" class="outline mini danger-txt" data-revoke-inv="' +
+              esc(inv.Code) +
+              '">作废</button>'
+            : "<small>" + date(inv.UsedAt || inv.CreatedAt) + "</small>") +
+          "</div></div>"
+        );
+      })
+      .join("") || '<div class="title"><small>暂无邀请码</small></div>';
+
+  const userRows =
+    users
+      .map((u) => {
+        const st = u.Disabled
+          ? '<span class="dot badge-danger">已冻结</span>'
+          : u.MustChangePass
+            ? '<span class="dot warn">待改密</span>'
+            : '<span class="dot">正常</span>';
+        return (
+          '<div class="admin-row">' +
+          "<div><b>" +
+          esc(u.Username) +
+          "</b><br><small>最近活跃 " +
+          date(u.LastActiveAt) +
+          "</small></div>" +
+          "<span>已挂 " +
+          u.AccountCount +
+          " / " +
+          u.MaxAccounts +
+          " 个" +
+          (u.ProblemCount ? ' · <span class="warn">异常 ' + u.ProblemCount + "</span>" : "") +
+          "</span>" +
+          st +
+          '<div class="actions">' +
+          '<button type="button" class="outline mini" data-adm-quota="' +
+          esc(u.Username) +
+          '" data-cur-quota="' +
+          u.MaxAccounts +
+          '">改配额</button>' +
+          '<button type="button" class="outline mini" data-adm-toggle="' +
+          esc(u.Username) +
+          '" data-cur-dis="' +
+          (u.Disabled ? "1" : "0") +
+          '">' +
+          (u.Disabled ? "解冻" : "冻结") +
+          "</button>" +
+          '<button type="button" class="outline mini" data-adm-reset="' +
+          esc(u.Username) +
+          '">重置密码</button>' +
+          '<button type="button" class="outline mini danger-txt" data-adm-deluser="' +
+          esc(u.Username) +
+          '">删除</button>' +
+          "</div></div>"
+        );
+      })
+      .join("") || '<div class="title"><small>暂无注册用户</small></div>';
+
+  const accRows =
+    accs
+      .map((a) => {
+        const st = a.Disabled
+          ? '<span class="dot badge-muted">已暂停</span>'
+          : a.Busy
+            ? '<span class="dot warn">刷新中</span>'
+            : a.Problem
+              ? '<span class="dot warn">异常</span>'
+              : '<span class="dot">正常</span>';
+        return (
+          '<div class="admin-row">' +
+          "<div><b>" +
+          esc(a.Name) +
+          '</b> <span class="planBadge">' +
+          esc(a.Owner) +
+          "</span><br><small>" +
+          (a.Provider === "gemini" ? "Antigravity" : "ChatGPT") +
+          (a.Plan ? " · " + esc(a.Plan) : "") +
+          (a.Schedule ? " · " + esc(a.Schedule) : "") +
+          "</small></div>" +
+          "<small>最近采集 " +
+          date(a.Checked) +
+          "</small>" +
+          st +
+          '<div class="actions">' +
+          '<button type="button" class="outline mini" data-adm-acc="' +
+          esc(a.Binding) +
+          '" data-adm-act="' +
+          (a.Disabled ? "resume" : "pause") +
+          '">' +
+          (a.Disabled ? "恢复" : "强制暂停") +
+          "</button>" +
+          '<button type="button" class="outline mini danger-txt" data-adm-acc="' +
+          esc(a.Binding) +
+          '" data-adm-act="remove" data-adm-name="' +
+          esc(a.Name) +
+          '" data-adm-owner="' +
+          esc(a.Owner) +
+          '">移除清理</button>' +
+          "</div></div>"
+        );
+      })
+      .join("") || '<div class="title"><small>暂无其他用户的托管账号</small></div>';
+
+  const filterOpts =
+    '<option value="">全部用户</option>' +
+    users
+      .map(
+        (u) =>
+          '<option value="' +
+          esc(u.Username) +
+          '" ' +
+          (adminUserFilter === u.Username ? "selected" : "") +
+          ">" +
+          esc(u.Username) +
+          "</option>",
+      )
+      .join("");
+
+  $("#view").innerHTML =
+    '<div class="admin-grid">' +
+    '<article><div class="title"><h2>一次性邀请码</h2><small>每个邀请码仅限注册一次</small></div>' +
+    '<div class="admin-form">' +
+    '<input id="inv-quota" type="number" min="1" max="50" value="3" aria-label="默认账号配额" placeholder="配额">' +
+    '<input id="inv-note" maxlength="48" aria-label="邀请码备注" placeholder="备注（可选，例如：给张三）">' +
+    '<button type="button" class="primary" data-create-inv>生成邀请码</button></div>' +
+    invRows +
+    "</article>" +
+    '<article><div class="title"><h2>注册用户管理</h2><small>共 ' +
+    users.length +
+    " 位用户 · 冻结会立即下线并暂停名下账号</small></div>" +
+    userRows +
+    "</article>" +
+    '<article><div class="title"><h2>其他用户托管账号</h2><select id="adm-user-filter" aria-label="按用户筛选">' +
+    filterOpts +
+    "</select></div>" +
+    accRows +
+    "</article>" +
+    "</div>";
+
+  $("#adm-user-filter").onchange = (e) => {
+    adminUserFilter = e.target.value;
+    renderAdmin();
+  };
+}
 function render() {
   const previous = new Map(
     $$(".period i").map((el) => [el.dataset.key, el.style.width]),
   );
   const all = state.Accounts;
+  const isAdmin = !!state.Admin;
+  if ($("#adminTab")) $("#adminTab").hidden = !isAdmin || state.Demo;
+  if (page === 2 && (!isAdmin || state.Demo)) page = 0;
   $("#logout").hidden = state.Demo;
+  if ($("#whoami")) {
+    $("#whoami").hidden = state.Demo || !state.User;
+    $("#whoami").textContent = state.User || "";
+  }
+  if ($("#passwdBtn")) $("#passwdBtn").hidden = state.Demo || isAdmin;
   $("#mode").textContent = state.Demo ? "演示模式" : "服务在线";
+  const atQuota = !isAdmin && !state.Demo && state.MaxAccounts > 0 && all.length >= state.MaxAccounts;
+  const quotaPill =
+    !isAdmin && !state.Demo && state.MaxAccounts > 0
+      ? '<span class="quota-pill">已挂 ' + all.length + " / " + state.MaxAccounts + " 个</span>"
+      : "";
   $("#top").innerHTML =
     "<div><h1>" +
-    ["额度总览", "运行记录"][page] +
+    ["额度总览", "运行记录", "管理后台"][page] +
     "</h1><p>" +
     [
       "每 " +
@@ -477,13 +716,20 @@ function render() {
         " 分钟采集 · 最近更新 " +
         date(Math.max(0, ...all.map((a) => a.Checked))),
       "最近 200 条记录 · " + esc(state.Zone),
+      "管理一次性邀请码、注册用户配额与其他用户的托管账号（不展示对方凭据）",
     ][page] +
     "</p></div>" +
     (page === 0 && all.length
-      ? '<div class="actions"><div class="desktopSort">' +
+      ? '<div class="actions">' +
+        quotaPill +
+        '<div class="desktopSort">' +
         sortButton("最近重置", 3) +
-        '</div><button data-add class="primary">＋ 新增账号</button></div>'
-      : "");
+        '</div><button data-add class="primary" ' +
+        (atQuota ? "disabled title=\"已达账号数量上限\"" : "") +
+        ">＋ 新增账号</button></div>"
+      : page === 2
+        ? '<div class="actions"><button type="button" class="outline" data-refresh-admin>刷新数据</button></div>'
+        : "");
   if (page === 0) {
     const focused = document.activeElement.id === "search",
       caret = $("#search")?.selectionStart;
@@ -535,6 +781,9 @@ function render() {
       $("#search").setSelectionRange(caret, caret);
     }
     rows();
+  } else if (page === 2) {
+    renderAdmin();
+    if (!adminData) loadAdmin();
   } else {
     $("#view").innerHTML =
       '<article><div class="title"><h2>采集与预热</h2></div>' +
@@ -597,6 +846,10 @@ async function load() {
       render();
       last = raw;
       tag = r.headers.get("etag");
+      if (state.MustChangePass && !mustChangePrompted) {
+        mustChangePrompted = true;
+        openPasswordModal(true);
+      }
     }
   } catch {
     toast("无法连接服务，正在重试");
@@ -619,20 +872,23 @@ async function send(path, Index, Schedule, extra = {}) {
     location.replace("/login");
     throw Error("登录已过期");
   }
-  if (!r.ok)
+  if (!r.ok) {
+    const text = (await r.text()).trim();
     throw Error(
-      r.status === 409
-        ? "有任务正在执行或账号已变化，请稍后重试"
-        : r.status === 507
-          ? "账号已移除，目录清理未完成"
-          : r.status === 400 && path !== "/schedule"
-            ? "请核对账号名称和模型标识"
-            : r.status === 429
-              ? "距离上次采集不足一分钟"
-              : r.status === 400
-                ? "请输入有效的 5 段 Cron（如 0 6,11,16,21 * * *）或旧格式时间（如 06:00,16:00）"
-                : "请求失败，请稍后再试",
+      text ||
+        (r.status === 409
+          ? "有任务正在执行或账号已变化，请稍后重试"
+          : r.status === 507
+            ? "账号已移除，目录清理未完成"
+            : r.status === 400 && path !== "/schedule"
+              ? "请核对账号名称和模型标识"
+              : r.status === 429
+                ? "距离上次采集不足一分钟"
+                : r.status === 400
+                  ? "请输入有效的 5 段 Cron（如 0 6,11,16,21 * * *）或旧格式时间（如 06:00,16:00）"
+                  : "请求失败，请稍后再试"),
     );
+  }
 }
 function modal(a, content) {
   $("#modal").innerHTML =
@@ -951,6 +1207,7 @@ $$("nav button").forEach(
       b.classList.add("on");
       page = i;
       render();
+      if (page === 2) loadAdmin();
       $("#view").classList.remove("enter");
       void $("#view").offsetWidth;
       $("#view").classList.add("enter");
@@ -964,6 +1221,154 @@ document.addEventListener("click", async (e) => {
   try {
     if (b.classList.contains("reset")) {
       $("#clear").click();
+      return;
+    }
+    if ("savePass" in d) {
+      const oldPass = $("#old-pass")?.value || "",
+        newPass = $("#new-pass")?.value || "",
+        newPass2 = $("#new-pass2")?.value || "";
+      if (newPass.length < 8) {
+        if ($("#error")) $("#error").textContent = "新密码长度至少 8 位";
+        return;
+      }
+      if (newPass !== newPass2) {
+        if ($("#error")) $("#error").textContent = "两次输入的新密码不一致";
+        return;
+      }
+      await adminPost("/password", { OldPassword: oldPass, NewPassword: newPass });
+      state.MustChangePass = false;
+      $("dialog").close();
+      toast("密码已修改");
+      return;
+    }
+    if ("refreshAdmin" in d) {
+      await loadAdmin();
+      toast("已刷新管理后台");
+      return;
+    }
+    if ("createInv" in d) {
+      const quota = Number($("#inv-quota")?.value || 3),
+        note = ($("#inv-note")?.value || "").trim();
+      const inv = await adminPost("/admin/invite", { MaxAccounts: quota, Note: note });
+      await copyText(inv.Code, "已生成并复制邀请码 " + inv.Code);
+      await loadAdmin();
+      return;
+    }
+    if ("copyInv" in d) {
+      await copyText(d.copyInv, "已复制邀请码");
+      return;
+    }
+    if ("revokeInv" in d) {
+      await adminPost("/admin/invite/revoke", { Code: d.revokeInv });
+      toast("邀请码已作废");
+      await loadAdmin();
+      return;
+    }
+    if ("admQuota" in d) {
+      modal(
+        null,
+        "<h2>调整账号配额</h2><p>用户：<b>" +
+          esc(d.admQuota) +
+          '</b></p><label>最大可挂账号数（1-50）<input id="adm-new-quota" type="number" min="1" max="50" value="' +
+          esc(d.curQuota) +
+          '"></label><p id="error" class="warn"></p><button type="button" class="primary" data-adm-save-quota="' +
+          esc(d.admQuota) +
+          '">保存配额</button>',
+      );
+      $("#modal .line h2").textContent = "用户配额";
+      return;
+    }
+    if ("admSaveQuota" in d) {
+      const quota = Number($("#adm-new-quota")?.value || 0);
+      await adminPost("/admin/user/update", {
+        Username: d.admSaveQuota,
+        MaxAccounts: quota,
+      });
+      $("dialog").close();
+      toast("配额已更新");
+      await loadAdmin();
+      return;
+    }
+    if ("admToggle" in d) {
+      const willDisable = d.curDis !== "1";
+      await adminPost("/admin/user/update", {
+        Username: d.admToggle,
+        Disabled: willDisable,
+      });
+      toast(willDisable ? "已冻结用户并暂停名下账号" : "已解冻用户");
+      await loadAdmin();
+      return;
+    }
+    if ("admReset" in d) {
+      const res = await adminPost("/admin/user/reset-password", { Username: d.admReset });
+      modal(
+        null,
+        "<h2>临时密码已生成</h2><p>用户 <b>" +
+          esc(d.admReset) +
+          '</b> 的旧会话已下线，对方登录后需立即修改密码。</p><div class="oauth-code">' +
+          esc(res.Password) +
+          '</div><div class="oauth-row"><button type="button" class="primary" data-copy-temp="' +
+          esc(res.Password) +
+          '">复制临时密码</button></div>',
+      );
+      $("#modal .line h2").textContent = "重置密码";
+      await loadAdmin();
+      return;
+    }
+    if ("copyTemp" in d) {
+      await copyText(d.copyTemp, "已复制临时密码");
+      return;
+    }
+    if ("admDeluser" in d) {
+      modal(
+        null,
+        "<h2>删除用户 " +
+          esc(d.admDeluser) +
+          '？</h2><p class="warn">将立即踢下线并永久删除该用户名下全部账号及磁盘登录凭据，不可恢复。</p><p id="error" class="warn"></p><button type="button" class="primary" data-adm-confirm-del="' +
+          esc(d.admDeluser) +
+          '">确认彻底删除</button>',
+      );
+      $("#modal .line h2").textContent = "危险操作";
+      return;
+    }
+    if ("admConfirmDel" in d) {
+      await adminPost("/admin/user/delete", { Username: d.admConfirmDel });
+      $("dialog").close();
+      toast("用户及其托管账号已删除");
+      await loadAdmin();
+      return;
+    }
+    if ("admAcc" in d) {
+      if (d.admAct === "remove") {
+        modal(
+          null,
+          "<h2>移除并清理托管账号？</h2><p>所属用户：<b>" +
+            esc(d.admOwner) +
+            "</b> · 账号：<b>" +
+            esc(d.admName) +
+            '</b></p><p class="warn">将删除该账号及其磁盘登录凭据，不可恢复。</p><p id="error" class="warn"></p><button type="button" class="primary" data-adm-confirm-acc="' +
+            esc(d.admAcc) +
+            '">确认移除并清理</button>',
+        );
+        $("#modal .line h2").textContent = "账号治理";
+        return;
+      }
+      await adminPost("/admin/account/action", {
+        Binding: d.admAcc,
+        Action: d.admAct,
+      });
+      toast(d.admAct === "pause" ? "已强制暂停该账号" : "已恢复该账号");
+      await loadAdmin();
+      return;
+    }
+    if ("admConfirmAcc" in d) {
+      await adminPost("/admin/account/action", {
+        Binding: d.admConfirmAcc,
+        Action: "remove",
+      });
+      $("dialog").close();
+      toast("已移除并清理该账号");
+      await loadAdmin();
       return;
     }
     if ("close" in d) $("dialog").close();
@@ -1241,6 +1646,7 @@ document.addEventListener("click", async (e) => {
     else toast(err.message);
   }
 });
+if ($("#passwdBtn")) $("#passwdBtn").onclick = () => openPasswordModal(false);
 $("#logout").onclick = async () => {
   try {
     const r = await fetch("/logout", {

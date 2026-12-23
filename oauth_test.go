@@ -345,7 +345,7 @@ PY
 		t.Fatalf("codex device start failed: code=%d msg=%s v=%+v", code, msg, v)
 	}
 	time.Sleep(100 * time.Millisecond)
-	s.cancelOAuth(v.ID)
+	s.cancelOAuth(actor{Username: "admin", Admin: true}, v.ID)
 }
 
 func TestCodexCallbackRedirectsAndErrors(t *testing.T) {
@@ -391,6 +391,7 @@ func TestCodexCallbackRedirectsAndErrors(t *testing.T) {
 		s.Accounts = []Account{{Name: "gpt", Provider: "codex", Binding: "0123456789abcdef0123456789abcdef", Managed: true, Disabled: true}}
 		sess := &oauthSession{
 			id:          "sess1",
+			owner:       "admin",
 			binding:     s.Accounts[0].Binding,
 			provider:    "codex",
 			mode:        "oauth",

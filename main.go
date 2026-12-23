@@ -32,10 +32,11 @@ type Sample struct {
 	Limits []Limit
 }
 type Event struct {
-	At         int64
-	Name, Text string
+	At                int64
+	Owner, Name, Text string
 }
 type Account struct {
+	Owner                                      string
 	Plan                                       string
 	Group                                      string
 	Managed, Disabled                          bool
@@ -51,6 +52,8 @@ type Account struct {
 type State struct {
 	Accounts []Account
 	Events   []Event
+	Users    []User
+	Invites  []Invite
 	Demo     bool
 	Zone     string
 	Interval int
@@ -58,12 +61,13 @@ type State struct {
 type Server struct {
 	sync.Mutex
 	State
-	config  Config
-	file    string
-	zone    *time.Location
-	gate    chan struct{}
-	version int64
-	oauth   *oauthSession
+	config     Config
+	file       string
+	zone       *time.Location
+	gate       chan struct{}
+	version    int64
+	oauth      *oauthSession
+	tickCursor int
 }
 
 func (s *Server) save() error {
@@ -80,9 +84,13 @@ func (s *Server) save() error {
 	return os.Rename(s.file+".tmp", s.file)
 }
 func (s *Server) event(a *Account, text string) {
-	s.Events = append([]Event{{time.Now().Unix(), a.Name, text}}, s.Events...)
-	if len(s.Events) > 200 {
-		s.Events = s.Events[:200]
+	owner := a.Owner
+	if owner == "" {
+		owner = "admin"
+	}
+	s.Events = append([]Event{{time.Now().Unix(), owner, a.Name, text}}, s.Events...)
+	if len(s.Events) > 1000 {
+		s.Events = s.Events[:1000]
 	}
 }
 func (a *Account) record(t int64, l []Limit) {
@@ -196,6 +204,9 @@ func runWarmup(before []Limit, probeFn func() ([]Limit, error), warmFn func() (s
 	return after3, nil, "补发预热已执行，仍未观察到 5 小时窗口激活" + note2
 }
 func (s *Server) start(i int, slot time.Time) bool {
+	if i < 0 || i >= len(s.Accounts) {
+		return false
+	}
 	a := &s.Accounts[i]
 	if a.Busy {
 		return false
@@ -205,7 +216,16 @@ func (s *Server) start(i int, slot time.Time) bool {
 		return false
 	}
 	s.version++
+	binding := a.Binding
+	provider := a.Provider
+	warmModel := a.Model
 	oldStatus := alert(*a)
+	p := s.config.Profiles[i]
+	models := slices.Clone(a.Models)
+	var demoLimits []Limit
+	if s.Demo && len(a.History) > 0 {
+		demoLimits = slices.Clone(a.History[len(a.History)-1].Limits)
+	}
 	a.Busy = true
 	go func() {
 		s.gate <- struct{}{}
@@ -213,30 +233,28 @@ func (s *Server) start(i int, slot time.Time) bool {
 		var l []Limit
 		var err error
 		var plan string
-		var models []ModelOption
 		msg := "额度采集成功"
 		if s.Demo {
 			time.Sleep(650 * time.Millisecond)
-			s.Lock()
-			l = slices.Clone(a.History[len(a.History)-1].Limits)
-			models = demoModels(a.Provider)
-			s.Unlock()
+			l = demoLimits
+			models = demoModels(provider)
 			msg = "演示数据已刷新"
 		} else {
-			s.Lock()
-			p := s.config.Profiles[i]
-			models = slices.Clone(a.Models)
-			s.Unlock()
 			l, err = probe(p, &plan, &models)
 			if scheduled {
 				s.Lock()
+				acc := s.accountByBindingLocked(binding)
+				if acc == nil {
+					s.Unlock()
+					return
+				}
 				if err != nil {
-					a.RetryAt = time.Now().Unix() + 90
+					acc.RetryAt = time.Now().Unix() + 90
 					msg = "预热前查询失败，未发起对话"
 				} else {
-					msg, a.RetryAt = decide(l, time.Now(), slot)
-					if a.RetryAt == 0 {
-						a.LastRun = slot.Format("2006-01-02 15:04")
+					msg, acc.RetryAt = decide(l, time.Now(), slot)
+					if acc.RetryAt == 0 {
+						acc.LastRun = slot.Format("2006-01-02 15:04")
 					}
 				}
 				if s.save() != nil {
@@ -244,13 +262,14 @@ func (s *Server) start(i int, slot time.Time) bool {
 				}
 				s.Unlock()
 				if msg == "" {
-					warmModel := a.Model
 					if warmModel == "" && len(models) > 0 {
 						warmModel = pickLowestModel(p.Provider, models)
 					}
 					before := l
 					s.Lock()
-					a.record(time.Now().Unix(), before)
+					if acc := s.accountByBindingLocked(binding); acc != nil {
+						acc.record(time.Now().Unix(), before)
+					}
 					s.Unlock()
 					var after []Limit
 					after, err, msg = runWarmup(
@@ -268,44 +287,48 @@ func (s *Server) start(i int, slot time.Time) bool {
 		}
 		s.Lock()
 		defer s.Unlock()
+		acc := s.accountByBindingLocked(binding)
+		if acc == nil {
+			return
+		}
 		s.version++
-		a.Busy = false
-		a.Checked = time.Now().Unix()
-		a.Problem = ""
+		acc.Busy = false
+		acc.Checked = time.Now().Unix()
+		acc.Problem = ""
 		if err != nil {
-			a.Problem = "采集失败，请检查工具版本和登录状态"
+			acc.Problem = "采集失败，请检查工具版本和登录状态"
 			if msg == "额度采集成功" {
-				msg = a.Problem
+				msg = acc.Problem
 			}
 		} else {
 			if !s.Demo {
-				a.Plan = plan
+				acc.Plan = plan
 			}
 			if len(models) > 0 {
-				a.Models = models
-				if a.Model == "" {
-					a.Model = pickLowestModel(a.Provider, models)
+				acc.Models = models
+				if acc.Model == "" {
+					acc.Model = pickLowestModel(acc.Provider, models)
 				}
 			}
-			a.record(a.Checked, l)
+			acc.record(acc.Checked, l)
 		}
-		s.event(a, msg)
-		if status := alert(*a); !s.Demo && os.Getenv("QL_SMTP_HOST") != "" && status != oldStatus && !(oldStatus == "" && status == "正常") {
+		s.event(acc, msg)
+		if status := alert(*acc); !s.Demo && os.Getenv("QL_SMTP_HOST") != "" && status != oldStatus && !(oldStatus == "" && status == "正常") {
 			go func(snapshot Account) {
 				if notify(snapshot, status) != nil {
 					log.Print("邮件发送失败，请检查邮件配置")
 				}
-			}(*a)
+			}(*acc)
 		}
 		if s.save() != nil {
-			a.Problem = "状态写入失败"
-			log.Print(a.Problem)
+			acc.Problem = "状态写入失败"
+			log.Print(acc.Problem)
 		}
 	}()
 	return true
 }
 func (s *Server) handler(password, host string) http.Handler {
-	auth := logins{sessions: make(map[string]time.Time)}
+	auth := logins{sessions: make(map[string]sessionInfo)}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
@@ -315,24 +338,34 @@ func (s *Server) handler(password, host string) http.Handler {
 			fail(403)
 			return
 		}
-		if password != "" && !auth.allow(w, r, password) {
+		who := actor{Username: "admin", Admin: true}
+		if password != "" {
+			var ok bool
+			who, ok = auth.allow(w, r, password, s)
+			if !ok {
+				return
+			}
+		}
+		if s.handleAdmin(w, r, who, &auth) {
 			return
 		}
 		if r.Method == "GET" {
-			if s.handleOAuth(w, r) {
+			if s.handleOAuth(w, r, who) {
 				return
 			}
 			if r.URL.Path == "/state" {
+				view := s.buildStateView(who)
 				s.Lock()
-				defer s.Unlock()
+				ver := s.version
+				s.Unlock()
 				w.Header().Set("Content-Type", "application/json")
-				tag := fmt.Sprintf("\"%d\"", s.version)
+				tag := fmt.Sprintf("\"%s-%d\"", who.Username, ver)
 				w.Header().Set("ETag", tag)
 				if r.Header.Get("If-None-Match") == tag {
 					w.WriteHeader(304)
 					return
 				}
-				json.NewEncoder(w).Encode(s.State)
+				json.NewEncoder(w).Encode(view)
 				return
 			}
 			path := r.URL.Path
@@ -352,7 +385,22 @@ func (s *Server) handler(password, host string) http.Handler {
 			fail(403)
 			return
 		}
-		if s.handleOAuth(w, r) {
+		if r.URL.Path == "/password" {
+			var req struct{ OldPassword, NewPassword string }
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil {
+				http.Error(w, "请求参数无效", 400)
+				return
+			}
+			code, msg := s.changeOwnPassword(who.Username, req.OldPassword, req.NewPassword)
+			if code != 204 {
+				http.Error(w, msg, code)
+				return
+			}
+			auth.revokeOthers(who.Username, auth.currentSessionID(r))
+			w.WriteHeader(204)
+			return
+		}
+		if s.handleOAuth(w, r, who) {
 			return
 		}
 		var req request
@@ -363,15 +411,28 @@ func (s *Server) handler(password, host string) http.Handler {
 		s.Lock()
 		defer s.Unlock()
 		if r.URL.Path == "/add" || r.URL.Path == "/account" || r.URL.Path == "/remove" {
-			w.WriteHeader(s.manage(r.URL.Path, req))
+			code, msg := s.manageAs(r.URL.Path, req, who)
+			if code != 204 && msg != "" {
+				http.Error(w, msg, code)
+				return
+			}
+			w.WriteHeader(code)
 			return
 		}
-		i := *req.Index
-		if i < 0 || i >= len(s.Accounts) {
-			fail(400)
+		i := s.findAccountIndexLocked(req.Binding, *req.Index)
+		if i < 0 {
+			fail(404)
 			return
 		}
 		a := &s.Accounts[i]
+		owner := a.Owner
+		if owner == "" {
+			owner = "admin"
+		}
+		if owner != who.Username {
+			fail(403)
+			return
+		}
 		if req.Binding != a.Binding || a.Busy {
 			fail(409)
 			return
@@ -388,7 +449,7 @@ func (s *Server) handler(password, host string) http.Handler {
 			}
 		case "/schedule":
 			sched := normalizeSchedule(req.Schedule)
-			if !valid(sched) {
+			if !valid(sched) || (!who.Admin && !validUserSchedule(sched)) {
 				fail(400)
 				return
 			}
@@ -415,6 +476,7 @@ func (s *Server) handler(password, host string) http.Handler {
 				fail(409)
 				return
 			}
+			binding := a.Binding
 			var models []ModelOption
 			if s.Demo {
 				models = demoModels(a.Provider)
@@ -429,21 +491,21 @@ func (s *Server) handler(password, host string) http.Handler {
 				}
 				models = list
 			}
-			if i >= len(s.Accounts) || s.Accounts[i].Binding != req.Binding {
+			acc := s.accountByBindingLocked(binding)
+			if acc == nil {
 				fail(409)
 				return
 			}
-			a = &s.Accounts[i]
-			a.Models = models
+			acc.Models = models
 			found := false
 			for _, m := range models {
-				if m.ID == a.Model {
+				if m.ID == acc.Model {
 					found = true
 					break
 				}
 			}
-			if a.Model == "" || !found {
-				a.Model = pickLowestModel(a.Provider, models)
+			if acc.Model == "" || !found {
+				acc.Model = pickLowestModel(acc.Provider, models)
 			}
 			s.version++
 			if s.save() != nil {
@@ -451,7 +513,7 @@ func (s *Server) handler(password, host string) http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"Models": a.Models, "Model": a.Model})
+			_ = json.NewEncoder(w).Encode(map[string]any{"Models": acc.Models, "Model": acc.Model})
 			return
 		default:
 			fail(404)
@@ -464,7 +526,7 @@ func (s *Server) setup(c Config, demo bool) {
 	s.version = time.Now().UnixNano()
 	s.config = c
 	s.Accounts = []Account{}
-	s.gate = make(chan struct{}, 1)
+	s.gate = make(chan struct{}, 2)
 	zone, e := time.LoadLocation(c.Zone)
 	if e != nil || c.Zone == "" || c.Interval < 5 {
 		log.Fatal("时区错误或采集间隔小于五分钟")
@@ -480,7 +542,19 @@ func (s *Server) setup(c Config, demo bool) {
 			if json.Unmarshal(b, &old) != nil || old.Demo {
 				log.Fatal("状态文件异常")
 			}
+			for i := range old.Events {
+				if old.Events[i].Owner == "" {
+					old.Events[i].Owner = "admin"
+				}
+			}
 			s.Events = old.Events
+			for i := range old.Users {
+				if old.Users[i].MaxAccounts <= 0 || old.Users[i].MaxAccounts > maxUserQuota {
+					old.Users[i].MaxAccounts = defaultUserQuota
+				}
+			}
+			s.Users = old.Users
+			s.Invites = old.Invites
 		} else if !os.IsNotExist(e) {
 			log.Fatal(e)
 		}
@@ -491,7 +565,7 @@ func (s *Server) setup(c Config, demo bool) {
 		if p.Name == "" || (p.Provider != "codex" && p.Provider != "gemini") {
 			log.Fatal("请检查账号名称和平台")
 		}
-		a := Account{Name: p.Name, Provider: p.Provider}
+		a := Account{Owner: "admin", Name: p.Name, Provider: p.Provider}
 		if demo {
 			a.Binding = fmt.Sprintf("%032x", i+1)
 			a.Managed = true
@@ -506,6 +580,7 @@ func (s *Server) setup(c Config, demo bool) {
 			for _, prev := range old.Accounts {
 				if prev.Name == a.Name && prev.Provider == a.Provider && prev.Binding == a.Binding && valid(prev.Schedule) {
 					a = prev
+					a.Owner = "admin"
 					a.Busy = false
 				}
 			}
@@ -518,6 +593,9 @@ func (s *Server) setup(c Config, demo bool) {
 		}
 		if !managedID.MatchString(a.Binding) || a.Name == "" || bindings[a.Binding] || !valid(a.Schedule) {
 			log.Fatal("托管账号配置冲突")
+		}
+		if a.Owner == "" {
+			a.Owner = "admin"
 		}
 		bindings[a.Binding] = true
 		a.Busy = false
@@ -544,7 +622,7 @@ func (s *Server) seed(a *Account, i int) {
 		}
 		a.record(at, []Limit{{label + "5 小时", v, now + int64([]int{2460, 4980, 8100, 12660}[i])}, {label + "每周", min(100, []int{64, 88, 57, 82}[i]+j/3), now + 145000 + int64(i*72000)}})
 	}
-	s.Events = append(s.Events, Event{a.Checked, a.Name, "额度采集成功"})
+	s.Events = append(s.Events, Event{a.Checked, "admin", a.Name, "额度采集成功"})
 }
 func main() {
 	demo := flag.Bool("demo", false, "使用虚构数据")

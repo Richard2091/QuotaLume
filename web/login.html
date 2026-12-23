@@ -21,16 +21,20 @@
           /></svg
         >QuotaLume</strong
       >
-      <h1>登录额度中心</h1>
-      <p>使用面板管理员账号登录</p>
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="tab-login" class="on" role="tab" aria-selected="true">登录</button>
+        <button type="button" id="tab-register" role="tab" aria-selected="false">邀请码注册</button>
+      </div>
+      <h1 id="auth-title">登录额度中心</h1>
+      <p id="auth-sub">使用已有账号登录</p>
       <form method="post" action="/login">
-        <label for="username">用户名</label
-        ><input
+        <label for="username">用户名</label>
+        <input
           required
           autocomplete="username"
           id="username"
           placeholder="请输入用户名"
-          maxlength="128"
+          maxlength="32"
         />
         <label for="password">密码</label>
         <div class="passbox">
@@ -40,6 +44,7 @@
             type="password"
             required
             placeholder="请输入密码"
+            maxlength="128"
           /><button type="button" aria-label="显示密码" id="reveal">
             <svg
               width="21"
@@ -54,6 +59,23 @@
               <path id="slash" d="M3 3l18 18" />
             </svg>
           </button>
+        </div>
+        <div id="register-fields" hidden>
+          <label for="confirm-password">确认密码</label>
+          <input
+            id="confirm-password"
+            autocomplete="new-password"
+            type="password"
+            placeholder="请再次输入密码（至少 8 位）"
+            maxlength="128"
+          />
+          <label for="invite">一次性邀请码</label>
+          <input
+            id="invite"
+            autocomplete="off"
+            placeholder="QL-XXXX-XXXX-XXXX"
+            maxlength="32"
+          />
         </div>
         <p role="alert" class="warn"></p>
         <button class="primary" type="submit">登录</button>

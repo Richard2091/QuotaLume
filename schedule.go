@@ -87,6 +87,10 @@ func parseCronField(field string, minVal, maxVal int, wrapSeven bool) (map[int]b
 }
 
 func parseCron(expr string) (*cronSpec, bool) {
+	return parseCronWithMax(expr, 24)
+}
+
+func parseCronWithMax(expr string, maxPerDay int) (*cronSpec, bool) {
 	fields := strings.Fields(strings.TrimSpace(expr))
 	if len(fields) != 5 {
 		return nil, false
@@ -111,8 +115,7 @@ func parseCron(expr string) (*cronSpec, bool) {
 	if !ok {
 		return nil, false
 	}
-	// 安全上限：每天最多允许触发 24 次，避免误配为每分钟刷额度。
-	if perDay := len(minSet) * len(hourSet); perDay == 0 || perDay > 24 {
+	if perDay := len(minSet) * len(hourSet); perDay == 0 || perDay > maxPerDay {
 		return nil, false
 	}
 	return &cronSpec{
@@ -124,6 +127,14 @@ func parseCron(expr string) (*cronSpec, bool) {
 		domWild: domWild,
 		dowWild: dowWild,
 	}, true
+}
+
+func validUserSchedule(str string) bool {
+	if str == "" || validLegacyTimes(str) {
+		return true
+	}
+	_, ok := parseCronWithMax(str, userMaxCronRuns)
+	return ok
 }
 
 func (c *cronSpec) match(t time.Time) bool {
@@ -255,7 +266,15 @@ func (s *Server) tick(now time.Time) {
 		return
 	}
 	now = now.In(s.zone)
-	for i, a := range s.Accounts {
+	n := len(s.Accounts)
+	if n == 0 {
+		return
+	}
+	startIdx := s.tickCursor % n
+	s.tickCursor = (startIdx + 1) % n
+	for off := 0; off < n; off++ {
+		i := (startIdx + off) % n
+		a := s.Accounts[i]
 		if a.Disabled || a.Busy {
 			continue
 		}

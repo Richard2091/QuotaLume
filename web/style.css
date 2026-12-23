@@ -1220,9 +1220,123 @@ details[open] summary {
   color: var(--blue);
   background: var(--soft);
 }
-#logout {
+#logout,
+#passwdBtn {
   font-size: 13px;
   white-space: nowrap;
+}
+#whoami {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  padding-left: 6px;
+}
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  margin: -10px 0 22px;
+}
+.auth-tabs button {
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.auth-tabs button.on {
+  background: var(--paper);
+  color: var(--blue);
+  box-shadow: 0 2px 6px #1728570e;
+}
+.quota-pill {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 12px;
+  white-space: nowrap;
+}
+.admin-grid {
+  display: grid;
+  gap: 18px;
+}
+.admin-form {
+  display: grid;
+  grid-template-columns: 120px 1fr auto;
+  gap: 10px;
+  padding: 0 24px 16px;
+  align-items: center;
+}
+.admin-form input {
+  margin: 0;
+  padding: 10px 12px;
+}
+.admin-row {
+  display: grid;
+  grid-template-columns: minmax(190px, 1.2fr) 1fr auto auto;
+  gap: 18px;
+  align-items: center;
+  padding: 14px 24px;
+  border-top: 1px solid var(--line);
+}
+.inv-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 10px;
+  justify-self: start;
+  user-select: all;
+}
+.badge-muted {
+  background: var(--bg);
+  color: var(--muted);
+}
+.badge-danger {
+  background: #e5484d1a;
+  color: #c92a2a;
+}
+.dark .badge-danger {
+  color: #ff8787;
+}
+.danger-txt {
+  color: #c92a2a;
+}
+.dark .danger-txt {
+  color: #ff8787;
+}
+#adm-user-filter {
+  width: auto;
+  min-width: 150px;
+  margin: 0;
+  padding: 7px 12px;
+}
+@media (max-width: 780px) {
+  .admin-form {
+    grid-template-columns: 1fr;
+    padding: 0 14px 14px;
+  }
+  .admin-row {
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+    padding: 14px;
+  }
+  .admin-row .actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  #whoami {
+    display: none;
+  }
 }
 .oauth-tabs {
   display: grid;
