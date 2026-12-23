@@ -229,8 +229,9 @@ function row(a, i) {
     status +
     '</span><div class="actions"><button aria-label="刷新额度" data-refresh="' +
     i +
-    '" ' +
-    (a.Busy || a.Disabled ? "disabled" : "") +
+    '"' +
+    (a.Busy ? ' class="busy"' : "") +
+    (a.Busy || a.Disabled ? " disabled" : "") +
     ">" +
     refresh +
     '</button><button data-detail="' +

@@ -97,6 +97,9 @@ button:active {
 }
 button:disabled {
   opacity: 0.6;
+  cursor: default;
+}
+button.busy {
   cursor: wait;
 }
 nav button {
@@ -547,7 +550,7 @@ aside.show {
 .row button.plan svg {
   width: 15px;
 }
-button:disabled svg {
+button.busy svg {
   animation: spin 1.2s linear infinite;
 }
 @keyframes spin {
@@ -864,9 +867,6 @@ code {
 #all {
   padding: 0;
   color: var(--muted);
-}
-#all:disabled:not(.busy) svg {
-  animation: none;
 }
 #table.hide0 .row > :nth-child(2),
 #table.hide1 .row > :nth-child(3),
