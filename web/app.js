@@ -99,9 +99,36 @@ const countdown = (t) =>
   t
     ? '<time data-reset="' + t + '" title="' + date(t) + '"></time>'
     : "<small>暂无重置时间</small>";
+function windowSpan(name) {
+  const part = String(name || "").split(" · ").pop().trim();
+  if (part === "每周") return 7 * 86400;
+  if (part === "每日") return 86400;
+  const h = part.match(/^(\d+)\s*小时$/);
+  if (h) return Number(h[1]) * 3600;
+  const m = part.match(/^(\d+)\s*分钟$/);
+  if (m) return Number(m[1]) * 60;
+  return 0;
+}
+function paceMark(l) {
+  const span = windowSpan(l?.Name);
+  if (!l?.Reset || !span) return "";
+  const left = l.Reset - now();
+  if (left <= 0) return "";
+  const pct = Math.max(0, Math.min(100, (left / span) * 100)).toFixed(2);
+  return (
+    '<span class="mark" data-mark-reset="' +
+    l.Reset +
+    '" data-mark-span="' +
+    span +
+    '" style="left:' +
+    pct +
+    '%" title="刷新时间进度"></span>'
+  );
+}
 function update() {
+  const ts = now();
   $$("[data-reset]").forEach((el) => {
-    const s = el.dataset.reset - now(),
+    const s = el.dataset.reset - ts,
       h = Math.floor(s / 3600),
       m = Math.floor((s % 3600) / 60);
     el.textContent =
@@ -112,6 +139,16 @@ function update() {
           : h
             ? h + " 小时 " + m + " 分"
             : m + " 分 " + (s % 60) + " 秒";
+  });
+  $$("[data-mark-reset]").forEach((el) => {
+    const left = el.dataset.markReset - ts,
+      span = Number(el.dataset.markSpan);
+    if (left <= 0 || !span) {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    el.style.left = Math.max(0, Math.min(100, (left / span) * 100)).toFixed(2) + "%";
   });
 }
 function chart(a, label) {
@@ -156,7 +193,9 @@ function meter(l) {
         esc(l.Name) +
         '</small><div class="meter"><i style="width:' +
         l.Left +
-        '%"></i></div></div>'
+        '%"></i>' +
+        paceMark(l) +
+        "</div></div>"
     : '<small class="amount">暂无读数</small>';
 }
 function period(a, label) {
@@ -185,7 +224,9 @@ function period(a, label) {
               countdown(l.Reset) +
               '</div><div class="meter"><i style="width:' +
               l.Left +
-              '%"></i></div></div>'
+              '%"></i>' +
+              paceMark(l) +
+              "</div></div>"
             );
           })
           .join("")
