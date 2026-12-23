@@ -91,11 +91,18 @@ func TestScheduledProbe(t *testing.T) {
 	if os.PathSeparator != '/' {
 		t.Skip("仅在类 Unix 系统执行模拟 CLI")
 	}
+	origCheck, origRecheck, origRetry := warmCheckWait, warmRecheckWait, warmRetryWait
+	warmCheckWait, warmRecheckWait, warmRetryWait = 10*time.Millisecond, 10*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() {
+		warmCheckWait, warmRecheckWait, warmRetryWait = origCheck, origRecheck, origRetry
+	})
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	e := os.WriteFile(filepath.Join(dir, "agy"), []byte(`#!/bin/sh
 if [ "$1" = usage ];then
  echo '{"groups":[{"name":"Gemini","buckets":[{"window":"weekly","remaining_fraction":0.52}]}]}'
+elif [ "$1" = models ];then
+ printf "gemini-4-hydrogen-low\tGemini Hydrogen (Low)\n"
 else
  echo 42
 fi

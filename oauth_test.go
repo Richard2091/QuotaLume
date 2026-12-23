@@ -228,6 +228,11 @@ func TestOAuthMockCLIsUnix(t *testing.T) {
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 
 	agyScript := `#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf "Fetching available models...\n"
+  printf "gemini-4-hydrogen-low\tGemini Hydrogen (Low)\n"
+  exit 0
+fi
 echo "Open this URL in a browser to sign in with Google:"
 echo "  https://accounts.google.com/o/oauth2/auth?state=mock"
 printf "Paste the authorization code (or full callback URL) and press Enter:"
@@ -240,6 +245,16 @@ exit 0
 	}
 
 	codexScript := `#!/bin/sh
+if [ "$1" = "app-server" ]; then
+  read -r init
+  echo '{"id":1,"result":{}}'
+  read -r ready
+  read -r req
+  case "$req" in
+    *model/list*) echo '{"id":2,"result":{"data":[{"id":"gpt-5.6-luna","displayName":"GPT-5.6-Luna","hidden":false}]}}';;
+  esac
+  exit 0
+fi
 if [ "$2" = "--device-auth" ]; then
   printf "Open \033[94mhttps://auth.openai.com/codex/device\033[0m\n"
   printf "Code \033[94mABCD-12345\033[0m\n"
@@ -300,6 +315,9 @@ PY
 	if code != 200 || v.Status != "succeeded" {
 		t.Fatalf("agy submit failed: code=%d msg=%s v=%+v", code, msg, v)
 	}
+	if s.Accounts[0].Model != "gemini-4-hydrogen-low" {
+		t.Fatalf("expected auto-picked agy model gemini-4-hydrogen-low, got %q", s.Accounts[0].Model)
+	}
 	for _, ev := range s.Events {
 		if strings.Contains(ev.Text, "secret-agy-code-xyz") {
 			t.Fatal("secret code leaked into events")
@@ -316,6 +334,9 @@ PY
 	v, code, msg = s.submitOAuth(v.ID, s.Accounts[1].Binding, "http://localhost:"+cb.Port()+"/auth/callback?code=cb-secret&state=s")
 	if code != 200 || v.Status != "succeeded" {
 		t.Fatalf("codex oauth submit failed: code=%d msg=%s v=%+v", code, msg, v)
+	}
+	if s.Accounts[1].Model != "gpt-5.6-luna" {
+		t.Fatalf("expected auto-picked codex model gpt-5.6-luna, got %q", s.Accounts[1].Model)
 	}
 
 	// codex device auth ANSI stripping flow
