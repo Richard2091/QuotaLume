@@ -242,7 +242,7 @@ func decide(l []Limit, now, slot time.Time) (string, int64) {
 			}
 			return "额度耗尽，跳过预热", 0
 		}
-		if short(v) && v.Reset > now.Unix() && v.Left < 100 {
+		if short(v) && v.Reset > now.Unix() && (v.Left < 100 || v.Reset-now.Unix() < 5*3600-60) {
 			return "五小时窗口已启动，跳过预热", 0
 		}
 	}

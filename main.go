@@ -100,15 +100,100 @@ func smallest(l []Limit) Limit {
 	}
 	return x
 }
-func compare(before, after []Limit) string {
+var (
+	warmCheckWait   = 6 * time.Second
+	warmRecheckWait = 15 * time.Second
+	warmRetryWait   = 10 * time.Second
+)
+
+func checkActivated(before, after []Limit, now int64) (bool, string) {
+	prev := make(map[string]Limit, len(before))
 	for _, x := range before {
-		for _, y := range after {
-			if short(x) && x.Name == y.Name && y.Reset > x.Reset && y.Reset > time.Now().Unix() {
-				return fmt.Sprintf("预热完成，%s 重置时间变化 %d → %d", x.Name, x.Reset, y.Reset)
-			}
+		if short(x) {
+			prev[x.Name] = x
 		}
 	}
+	for _, y := range after {
+		if !short(y) {
+			continue
+		}
+		x, ok := prev[y.Name]
+		if !ok && y.Reset > now {
+			return true, fmt.Sprintf("%s 已激活，重置时间 %d", y.Name, y.Reset)
+		}
+		if ok && y.Reset > x.Reset && y.Reset > now {
+			return true, fmt.Sprintf("%s 重置时间变化 %d → %d", y.Name, x.Reset, y.Reset)
+		}
+		if ok && y.Reset > now && y.Left < x.Left {
+			return true, fmt.Sprintf("%s 已激活，剩余 %d%%", y.Name, y.Left)
+		}
+	}
+	return false, ""
+}
+
+func compare(before, after []Limit) string {
+	if ok, detail := checkActivated(before, after, time.Now().Unix()); ok {
+		return "预热完成，" + detail
+	}
 	return "预热完成，未观察到重置时间推迟"
+}
+
+func runWarmup(before []Limit, probeFn func() ([]Limit, error), warmFn func() (string, error)) ([]Limit, error, string) {
+	note, werr := warmFn()
+	if werr != nil {
+		time.Sleep(warmRetryWait)
+		note, werr = warmFn()
+		if werr != nil {
+			return before, nil, "预热失败（已重试 1 次），请检查命令行工具及登录状态"
+		}
+		time.Sleep(warmRetryWait)
+		after, perr := probeFn()
+		if perr != nil {
+			return before, perr, "重试预热已执行，复查失败" + note
+		}
+		if ok, detail := checkActivated(before, after, time.Now().Unix()); ok {
+			return after, nil, "重试预热完成，" + detail + note
+		}
+		return after, nil, "重试预热已执行，未观察到 5 小时窗口激活" + note
+	}
+
+	time.Sleep(warmCheckWait)
+	after, perr := probeFn()
+	if perr == nil {
+		if ok, detail := checkActivated(before, after, time.Now().Unix()); ok {
+			return after, nil, "预热完成，" + detail + note
+		}
+	}
+
+	// 官方统计可能有延迟：先做一次延迟复查，仍未激活才补发第 2 次预热。
+	time.Sleep(warmRecheckWait)
+	after2, perr2 := probeFn()
+	if perr2 == nil {
+		after = after2
+		if ok, detail := checkActivated(before, after2, time.Now().Unix()); ok {
+			return after2, nil, "预热完成（延迟复查确认），" + detail + note
+		}
+	}
+
+	note2, werr2 := warmFn()
+	if werr2 != nil {
+		if len(after) == 0 {
+			after = before
+		}
+		return after, perr2, "首次预热未观察到窗口激活，补发预热失败" + note
+	}
+	time.Sleep(warmRetryWait)
+	after3, perr3 := probeFn()
+	if perr3 != nil {
+		if len(after) == 0 {
+			after = before
+		}
+		return after, perr3, "补发预热已执行，复查失败" + note2
+	}
+	if ok, detail := checkActivated(before, after3, time.Now().Unix()); ok {
+		return after3, nil, "首次未激活，补发预热成功，" + detail + note2
+	}
+	return after3, nil, "补发预热已执行，仍未观察到 5 小时窗口激活" + note2
 }
 func (s *Server) start(i int, slot time.Time) bool {
 	a := &s.Accounts[i]
@@ -163,21 +248,20 @@ func (s *Server) start(i int, slot time.Time) bool {
 					if warmModel == "" && len(models) > 0 {
 						warmModel = pickLowestModel(p.Provider, models)
 					}
-					note, e := warm(p, warmModel)
-					if e != nil {
-						msg = "预热失败，请检查命令行工具及登录状态"
-					} else {
-						before := l
-						s.Lock()
-						a.record(time.Now().Unix(), before)
-						s.Unlock()
-						time.Sleep(6 * time.Second)
-						l, err = probe(p, &plan, &models)
-						if err == nil {
-							msg = compare(before, l) + note
-						} else {
-							msg = "预热已执行，复查失败" + note
-						}
+					before := l
+					s.Lock()
+					a.record(time.Now().Unix(), before)
+					s.Unlock()
+					var after []Limit
+					after, err, msg = runWarmup(
+						before,
+						func() ([]Limit, error) { return probe(p, &plan, &models) },
+						func() (string, error) { return warm(p, warmModel) },
+					)
+					if after != nil {
+						l = after
+					} else if err == nil {
+						l = before
 					}
 				}
 			}

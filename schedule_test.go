@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -213,5 +214,103 @@ func TestDefaultCronModelsAndScheduleModelUpdate(t *testing.T) {
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || len(resp.Models) == 0 || resp.Model != "gemini-4-hydrogen-low" {
 		t.Fatalf("unexpected models resp: %+v err=%v", resp, err)
+	}
+}
+
+func TestRunWarmupRetryAndDecide(t *testing.T) {
+	origCheck, origRecheck, origRetry := warmCheckWait, warmRecheckWait, warmRetryWait
+	warmCheckWait, warmRecheckWait, warmRetryWait = time.Millisecond, time.Millisecond, time.Millisecond
+	t.Cleanup(func() {
+		warmCheckWait, warmRecheckWait, warmRetryWait = origCheck, origRecheck, origRetry
+	})
+
+	now := time.Now().Unix()
+	before := []Limit{{Name: "5 小时", Left: 100, Reset: now - 10}}
+	activated := []Limit{{Name: "5 小时", Left: 99, Reset: now + 5*3600}}
+
+	// 1. Activates on first attempt & first probe
+	wCalls, pCalls := 0, 0
+	_, err, msg := runWarmup(before, func() ([]Limit, error) {
+		pCalls++
+		return activated, nil
+	}, func() (string, error) {
+		wCalls++
+		return "", nil
+	})
+	if err != nil || wCalls != 1 || pCalls != 1 || !strings.Contains(msg, "预热完成") {
+		t.Fatalf("case1 failed: err=%v w=%d p=%d msg=%q", err, wCalls, pCalls, msg)
+	}
+
+	// 2. Stats lag: first probe unchanged, second delayed probe activated (no extra warm)
+	wCalls, pCalls = 0, 0
+	_, err, msg = runWarmup(before, func() ([]Limit, error) {
+		pCalls++
+		if pCalls == 1 {
+			return before, nil
+		}
+		return activated, nil
+	}, func() (string, error) {
+		wCalls++
+		return "", nil
+	})
+	if err != nil || wCalls != 1 || pCalls != 2 || !strings.Contains(msg, "延迟复查确认") {
+		t.Fatalf("case2 failed: err=%v w=%d p=%d msg=%q", err, wCalls, pCalls, msg)
+	}
+
+	// 3. First warm not activated after two probes -> triggers 2nd warm -> activates on 3rd probe
+	wCalls, pCalls = 0, 0
+	_, err, msg = runWarmup(before, func() ([]Limit, error) {
+		pCalls++
+		if pCalls < 3 {
+			return before, nil
+		}
+		return activated, nil
+	}, func() (string, error) {
+		wCalls++
+		return "", nil
+	})
+	if err != nil || wCalls != 2 || pCalls != 3 || !strings.Contains(msg, "补发预热成功") {
+		t.Fatalf("case3 failed: err=%v w=%d p=%d msg=%q", err, wCalls, pCalls, msg)
+	}
+
+	// 4. First warm errors -> retries once -> activates
+	wCalls, pCalls = 0, 0
+	_, err, msg = runWarmup(before, func() ([]Limit, error) {
+		pCalls++
+		return activated, nil
+	}, func() (string, error) {
+		wCalls++
+		if wCalls == 1 {
+			return "", errors.New("boom")
+		}
+		return "", nil
+	})
+	if err != nil || wCalls != 2 || pCalls != 1 || !strings.Contains(msg, "重试预热完成") {
+		t.Fatalf("case4 failed: err=%v w=%d p=%d msg=%q", err, wCalls, pCalls, msg)
+	}
+
+	// 5. Never activates -> hard cap of 2 warmups
+	wCalls, pCalls = 0, 0
+	_, err, msg = runWarmup(before, func() ([]Limit, error) {
+		pCalls++
+		return before, nil
+	}, func() (string, error) {
+		wCalls++
+		return "", nil
+	})
+	if err != nil || wCalls != 2 || pCalls != 3 || !strings.Contains(msg, "仍未观察到") {
+		t.Fatalf("case5 failed: err=%v w=%d p=%d msg=%q", err, wCalls, pCalls, msg)
+	}
+
+	// decide(): skip if Reset is < 5h-60s ahead even when Left still rounds to 100
+	slot := time.Now().Truncate(time.Minute)
+	if reason, _ := decide([]Limit{{Name: "5 小时", Left: 100, Reset: slot.Unix() + 4*3600 + 50*60}}, slot, slot); reason == "" {
+		t.Fatal("expected skip when 5h countdown already started with 100% left")
+	}
+	if reason, _ := decide([]Limit{{Name: "5 小时", Left: 100, Reset: 0}}, slot, slot); reason != "" {
+		t.Fatalf("expected allow when Reset==0, got %q", reason)
+	}
+	if reason, _ := decide([]Limit{{Name: "5 小时", Left: 100, Reset: slot.Unix() + 5*3600}}, slot, slot); reason != "" {
+		t.Fatalf("expected allow when Reset==5h ahead, got %q", reason)
 	}
 }
