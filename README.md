@@ -46,7 +46,7 @@ chmod +x quotalume-linux-amd64
 | [Codex](https://github.com/openai/codex/tree/main/codex-rs/app-server) | `codex app-server` 标准输入输出，调用 `account/rateLimits/read` | `codex exec` 临时会话、只读沙箱 |
 | [Google Antigravity](https://antigravity.google/docs/cli/commands/usage/) | `agy usage --json`，需要 1.5.22 或更新版本，预热按 1.6.3 参数实现 | `agy -p` |
 
-1. 使用专用非特权用户。将 [示例配置](config.example.json) 复制为 `config.json`，删除不用的账号，设置唯一昵称和已存在的独立绝对主目录。配置目录仅服务用户可写。下例以已获授权的服务用户运行。
+1. 使用专用非特权用户。将 [示例配置](config.example.json) 复制为 `config.json`，删除不用的账号，设置昵称和已存在的独立绝对主目录。配置目录仅服务用户可写。下例以已获授权的服务用户运行。
 2. 在每个独立目录中用对应官方工具登录。请勿向网页粘贴令牌。不要让其他程序同时写入该目录。示例中的 Google 账号采用订阅登录，API 密钥不适用。
 
 ```sh

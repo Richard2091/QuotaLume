@@ -604,7 +604,7 @@ async function send(path, Index, Schedule, extra = {}) {
         : r.status === 507
           ? "账号已移除，目录清理未完成"
           : r.status === 400 && path !== "/schedule"
-            ? "请核对账号名称、重复昵称和模型标识"
+            ? "请核对账号名称和模型标识"
             : r.status === 429
               ? "距离上次采集不足一分钟"
               : r.status === 400
@@ -975,7 +975,7 @@ document.addEventListener("click", async (e) => {
     if ("commit" in d || "remove" in d) {
       const i = +(d.commit ?? d.remove),
         del = "remove" in d,
-        createdName = i < 0 ? $("#nickname").value.trim() : "";
+        prevBindings = i < 0 ? new Set(all.map((x) => x.Binding)) : null;
       await send(del ? "/remove" : i < 0 ? "/add" : "/account", i, undefined, {
         Binding: d.key,
         Name: del ? all[i].Name : $("#nickname").value,
@@ -994,7 +994,9 @@ document.addEventListener("click", async (e) => {
       }
       await load();
       if (i < 0) {
-        const nextIdx = state.Accounts.findIndex((x) => x.Name === createdName);
+        const nextIdx = state.Accounts.findIndex(
+          (x) => !prevBindings.has(x.Binding),
+        );
         if (nextIdx >= 0) {
           toast("账号已创建，正在生成服务器 OAuth 链接");
           await startOAuthFlow(nextIdx, "oauth");

@@ -42,11 +42,6 @@ func (s *Server) manage(path string, r request) int {
 		if len(r.Group) > 96 || r.Name == "" || len(r.Name) > 100 || strings.ContainsAny(r.Name, "\r\n") || (r.Model != "" && !modelID.MatchString(r.Model)) {
 			return 400
 		}
-		for j, a := range s.Accounts {
-			if (j != i || path == "/add") && a.Name == r.Name {
-				return 400
-			}
-		}
 	}
 	old := s.State
 	profiles := s.config.Profiles

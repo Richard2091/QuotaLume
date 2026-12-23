@@ -350,13 +350,12 @@ func (s *Server) setup(c Config, demo bool) {
 			log.Fatal(e)
 		}
 	}
-	names := map[string]bool{}
 	homes := map[string]bool{}
+	bindings := map[string]bool{}
 	for i, p := range c.Profiles {
-		if p.Name == "" || names[p.Name] || (p.Provider != "codex" && p.Provider != "gemini") {
+		if p.Name == "" || (p.Provider != "codex" && p.Provider != "gemini") {
 			log.Fatal("请检查账号名称和平台")
 		}
-		names[p.Name] = true
 		a := Account{Name: p.Name, Provider: p.Provider}
 		if demo {
 			a.Binding = fmt.Sprintf("%032x", i+1)
@@ -382,10 +381,10 @@ func (s *Server) setup(c Config, demo bool) {
 		if !a.Managed {
 			continue
 		}
-		if !managedID.MatchString(a.Binding) || names[a.Name] || !valid(a.Schedule) {
+		if !managedID.MatchString(a.Binding) || a.Name == "" || bindings[a.Binding] || !valid(a.Schedule) {
 			log.Fatal("托管账号配置冲突")
 		}
-		names[a.Name] = true
+		bindings[a.Binding] = true
 		a.Busy = false
 		s.Accounts = append(s.Accounts, a)
 		s.config.Profiles = append(s.config.Profiles, Profile{a.Name, a.Provider, s.home(a.Binding)})

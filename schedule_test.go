@@ -45,8 +45,8 @@ func TestManaged(t *testing.T) {
 		t.Fatal("创建")
 	}
 	r.Binding = s.Accounts[0].Binding
-	if s.manage("/add", r) != 400 {
-		t.Fatal("重复名")
+	if s.manage("/add", r) != 204 || len(s.Accounts) != 2 || s.Accounts[1].Binding == s.Accounts[0].Binding {
+		t.Fatal("允许重复昵称")
 	}
 	r.Name = "测试"
 	if s.manage("/account", r) != 204 {
@@ -54,8 +54,14 @@ func TestManaged(t *testing.T) {
 	}
 	x := &Server{file: s.file}
 	x.setup(c, false)
-	if len(x.Accounts) != 1 || x.Accounts[0].Name != "测试" {
+	if len(x.Accounts) != 2 || x.Accounts[0].Name != "测试" || x.Accounts[1].Name != "新账号" {
 		t.Fatal("恢复")
+	}
+	// 移除第二个重复昵称测试账号后继续验证单账号移除与清理
+	one := 1
+	r2 := request{Index: &one, Binding: x.Accounts[1].Binding, Name: x.Accounts[1].Name, Purge: true}
+	if x.manage("/remove", r2) != 204 {
+		t.Fatal("移除第二个账号")
 	}
 	if x.manage("/remove", r) != 204 {
 		t.Fatal("移除")
