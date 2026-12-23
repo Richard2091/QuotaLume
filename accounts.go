@@ -14,7 +14,7 @@ import (
 type request struct {
 	Index                                           *int
 	Group, Binding, Name, Provider, Schedule, Model string
-	Disabled, Purge                                 bool
+	Disabled, Purge, SetModel                       bool
 }
 
 var managedID = regexp.MustCompile("^[0-9a-f]{32}$")
@@ -69,7 +69,13 @@ func (s *Server) manage(path string, r request) int {
 			}
 			created = home
 		}
-		a := Account{Name: r.Name, Provider: r.Provider, Binding: id, Managed: true, Disabled: true, Group: r.Group, Model: r.Model}
+		a := Account{Name: r.Name, Provider: r.Provider, Binding: id, Managed: true, Disabled: true, Group: r.Group, Model: r.Model, Schedule: defaultWarmupCron}
+		if s.Demo {
+			a.Models = demoModels(r.Provider)
+			if a.Model == "" {
+				a.Model = pickLowestModel(r.Provider, a.Models)
+			}
+		}
 		s.Accounts = append(s.Accounts, a)
 		s.config.Profiles = append(s.config.Profiles, Profile{r.Name, r.Provider, home})
 		s.event(&a, "已新增，待完成官方登录并启用")
@@ -85,7 +91,9 @@ func (s *Server) manage(path string, r request) int {
 		a.Name = r.Name
 		a.Disabled = r.Disabled
 		a.Group = r.Group
-		a.Model = r.Model
+		if r.SetModel || r.Model != "" {
+			a.Model = r.Model
+		}
 		s.config.Profiles[i].Name = a.Name
 		s.event(a, "账号设置已更新")
 	case "/remove":

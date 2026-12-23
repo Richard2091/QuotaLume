@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -82,5 +85,127 @@ func TestManaged(t *testing.T) {
 	}
 	if _, e := os.Stat(x.home(r.Binding)); !os.IsNotExist(e) {
 		t.Fatal(e)
+	}
+}
+
+func TestCronScheduleAndValidation(t *testing.T) {
+	for _, expr := range []string{"", "06:00,16:00", "0 6,16 * * *", "30 8 * * 1-5", "0 */5 * * *", "15 0 1 * *", "0 9 * * 0", "0 9 * * 7"} {
+		if !valid(expr) {
+			t.Fatalf("expected valid schedule: %q", expr)
+		}
+	}
+	for _, expr := range []string{"* * * * *", "*/2 * * * *", "60 6 * * *", "0 24 * * *", "0 6 * *", "bad cron"} {
+		if valid(expr) {
+			t.Fatalf("expected invalid schedule: %q", expr)
+		}
+	}
+	// 2026-12-23 is Wednesday (Weekday = 3); 2026-12-27 is Sunday (Weekday = 0)
+	wed := time.Date(2026, 12, 23, 8, 30, 12, 0, time.UTC)
+	sun := time.Date(2026, 12, 27, 8, 30, 12, 0, time.UTC)
+	a := Account{Schedule: "30 8 * * 1-5"}
+	if due(a, wed).IsZero() {
+		t.Fatal("expected weekday cron due on Wednesday")
+	}
+	if !due(a, sun).IsZero() {
+		t.Fatal("expected weekday cron skipped on Sunday")
+	}
+	if normalizeSchedule(" 0   6,16\t* * * ") != "0 6,16 * * *" {
+		t.Fatal("cron whitespace normalization failed")
+	}
+	if due(Account{Schedule: "0 6,16 * * *"}, time.Date(2026, 12, 23, 16, 0, 11, 0, time.UTC)); !due(Account{Schedule: "0 6,16 * * *"}, time.Date(2026, 12, 23, 16, 0, 11, 0, time.UTC)).IsZero() {
+		t.Fatal("cron should respect slack before trigger")
+	}
+	if due(Account{Schedule: "0 6,16 * * *"}, time.Date(2026, 12, 23, 16, 0, 12, 0, time.UTC)).IsZero() {
+		t.Fatal("cron should trigger at slack boundary")
+	}
+}
+
+func TestModelParsingAndLowestPick(t *testing.T) {
+	codexJSON := `{"data":[
+		{"id":"gpt-6.3-astra","displayName":"GPT-6.3-Astra","hidden":false},
+		{"id":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","hidden":false},
+		{"id":"gpt-6-luna","displayName":"GPT-6-Luna","hidden":false},
+		{"id":"gpt-5.6-luna","displayName":"GPT-5.6-Luna","hidden":false},
+		{"id":"hidden-mini","displayName":"Hidden Mini","hidden":true}
+	]}`
+	cm := parseCodexModels([]byte(codexJSON))
+	if len(cm) != 4 {
+		t.Fatalf("expected 4 visible codex models, got %d: %+v", len(cm), cm)
+	}
+	if got := pickLowestModel("codex", cm); got != "gpt-5.6-luna" {
+		t.Fatalf("expected gpt-5.6-luna, got %q", got)
+	}
+
+	agyOut := "Fetching available models...\n" +
+		"gemini-4-neon-high\tGemini Neon (High)\n" +
+		"gemini-4-carbon-medium\tGemini Carbon (Medium)\n" +
+		"gemini-4-hydrogen-high\tGemini Hydrogen (High)\n" +
+		"gemini-4-hydrogen-low\tGemini Hydrogen (Low)\n" +
+		"claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n"
+	am := parseAgyModels([]byte(agyOut))
+	if len(am) != 5 {
+		t.Fatalf("expected 5 agy models, got %d: %+v", len(am), am)
+	}
+	if got := pickLowestModel("gemini", am); got != "gemini-4-hydrogen-low" {
+		t.Fatalf("expected gemini-4-hydrogen-low, got %q", got)
+	}
+}
+
+func TestDefaultCronModelsAndScheduleModelUpdate(t *testing.T) {
+	dir := t.TempDir()
+	s := &Server{file: filepath.Join(dir, "state")}
+	s.setup(Config{Profiles: []Profile{}, Interval: 30, Zone: "Asia/Shanghai"}, false)
+	neg := -1
+	if s.manage("/add", request{Index: &neg, Name: "测试号", Provider: "codex"}) != 204 {
+		t.Fatal("add failed")
+	}
+	if s.Accounts[0].Schedule != defaultWarmupCron || s.Accounts[0].Model != "" {
+		t.Fatalf("unexpected defaults: schedule=%q model=%q", s.Accounts[0].Schedule, s.Accounts[0].Model)
+	}
+
+	h := s.handler("test-secret-123", "localhost:8787")
+	ck := loginTestCookie(t, h, "test-secret-123")
+	b0 := s.Accounts[0].Binding
+
+	// Save cron + model via /schedule
+	r := httptest.NewRequest("POST", "http://localhost:8787/schedule", strings.NewReader(`{"Index":0,"Binding":"`+b0+`","Schedule":"0 7,19 * * *","Model":"gpt-5.6-luna","SetModel":true}`))
+	r.AddCookie(ck)
+	r.Header.Set("X-QuotaLume", "1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 204 || s.Accounts[0].Schedule != "0 7,19 * * *" || s.Accounts[0].Model != "gpt-5.6-luna" {
+		t.Fatalf("schedule update failed: code=%d sched=%q model=%q", w.Code, s.Accounts[0].Schedule, s.Accounts[0].Model)
+	}
+
+	// Updating account settings without SetModel must preserve Model
+	r = httptest.NewRequest("POST", "http://localhost:8787/account", strings.NewReader(`{"Index":0,"Binding":"`+b0+`","Name":"测试号2","Group":"工作","Disabled":false}`))
+	r.AddCookie(ck)
+	r.Header.Set("X-QuotaLume", "1")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 204 || s.Accounts[0].Model != "gpt-5.6-luna" {
+		t.Fatalf("account update cleared model: code=%d model=%q", w.Code, s.Accounts[0].Model)
+	}
+
+	// Demo /models endpoint returns list and auto-picks lowest
+	ds := &Server{file: filepath.Join(dir, "demo")}
+	ds.setup(Config{Profiles: []Profile{{"演示", "gemini", ""}}, Interval: 30, Zone: "Asia/Shanghai"}, true)
+	ds.Accounts[0].Model = ""
+	dh := ds.handler("test-secret-123", "localhost:8787")
+	dck := loginTestCookie(t, dh, "test-secret-123")
+	r = httptest.NewRequest("POST", "http://localhost:8787/models", strings.NewReader(`{"Index":0,"Binding":"`+ds.Accounts[0].Binding+`"}`))
+	r.AddCookie(dck)
+	r.Header.Set("X-QuotaLume", "1")
+	w = httptest.NewRecorder()
+	dh.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("models failed: %d %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Models []ModelOption
+		Model  string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || len(resp.Models) == 0 || resp.Model != "gemini-4-hydrogen-low" {
+		t.Fatalf("unexpected models resp: %+v err=%v", resp, err)
 	}
 }

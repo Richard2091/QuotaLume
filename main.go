@@ -40,6 +40,7 @@ type Account struct {
 	Group                                      string
 	Managed, Disabled                          bool
 	Model                                      string
+	Models                                     []ModelOption
 	RetryAt                                    int64
 	Binding                                    string
 	Name, Provider, Schedule, LastRun, Problem string
@@ -127,16 +128,21 @@ func (s *Server) start(i int, slot time.Time) bool {
 		var l []Limit
 		var err error
 		var plan string
+		var models []ModelOption
 		msg := "额度采集成功"
 		if s.Demo {
 			time.Sleep(650 * time.Millisecond)
 			s.Lock()
 			l = slices.Clone(a.History[len(a.History)-1].Limits)
+			models = demoModels(a.Provider)
 			s.Unlock()
 			msg = "演示数据已刷新"
 		} else {
+			s.Lock()
 			p := s.config.Profiles[i]
-			l, err = probe(p, &plan)
+			models = slices.Clone(a.Models)
+			s.Unlock()
+			l, err = probe(p, &plan, &models)
 			if scheduled {
 				s.Lock()
 				if err != nil {
@@ -162,7 +168,7 @@ func (s *Server) start(i int, slot time.Time) bool {
 						a.record(time.Now().Unix(), before)
 						s.Unlock()
 						time.Sleep(6 * time.Second)
-						l, err = probe(p, &plan)
+						l, err = probe(p, &plan, &models)
 						if err == nil {
 							msg = compare(before, l) + note
 						} else {
@@ -187,6 +193,12 @@ func (s *Server) start(i int, slot time.Time) bool {
 			if !s.Demo {
 				a.Plan = plan
 			}
+			if len(models) > 0 {
+				a.Models = models
+				if a.Model == "" {
+					a.Model = pickLowestModel(a.Provider, models)
+				}
+			}
 			a.record(a.Checked, l)
 		}
 		s.event(a, msg)
@@ -202,24 +214,6 @@ func (s *Server) start(i int, slot time.Time) bool {
 			log.Print(a.Problem)
 		}
 	}()
-	return true
-}
-func valid(str string) bool {
-	if str == "" {
-		return true
-	}
-	times := strings.Split(str, ",")
-	if len(times) > 4 {
-		return false
-	}
-	seen := map[string]bool{}
-	for _, v := range times {
-		_, e := time.Parse("15:04", v)
-		if len(v) != 5 || e != nil || seen[v] {
-			return false
-		}
-		seen[v] = true
-	}
 	return true
 }
 func (s *Server) handler(password, host string) http.Handler {
@@ -305,19 +299,65 @@ func (s *Server) handler(password, host string) http.Handler {
 				return
 			}
 		case "/schedule":
-			if !valid(req.Schedule) {
+			sched := normalizeSchedule(req.Schedule)
+			if !valid(sched) {
+				fail(400)
+				return
+			}
+			if req.SetModel && req.Model != "" && !modelID.MatchString(req.Model) {
 				fail(400)
 				return
 			}
 			old := a.Schedule
+			oldModel := a.Model
 			s.version++
-			a.Schedule = req.Schedule
+			a.Schedule = sched
+			if req.SetModel {
+				a.Model = req.Model
+			}
 			a.RetryAt = 0
 			if s.save() != nil {
 				a.Schedule = old
+				a.Model = oldModel
 				fail(500)
 				return
 			}
+		case "/models":
+			if s.oauthActiveLocked(a.Binding) {
+				fail(409)
+				return
+			}
+			var models []ModelOption
+			if s.Demo {
+				models = demoModels(a.Provider)
+			} else {
+				p := s.config.Profiles[i]
+				s.Unlock()
+				list, merr := listModels(p)
+				s.Lock()
+				if merr != nil || len(list) == 0 {
+					http.Error(w, "获取模型列表失败，请确认账号已完成登录", 502)
+					return
+				}
+				models = list
+			}
+			if i >= len(s.Accounts) || s.Accounts[i].Binding != req.Binding {
+				fail(409)
+				return
+			}
+			a = &s.Accounts[i]
+			a.Models = models
+			if a.Model == "" {
+				a.Model = pickLowestModel(a.Provider, models)
+			}
+			s.version++
+			if s.save() != nil {
+				fail(500)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"Models": a.Models, "Model": a.Model})
+			return
 		default:
 			fail(404)
 			return
@@ -396,8 +436,10 @@ func (s *Server) seed(a *Account, i int) {
 	a.Group = []string{"工作", "工作", "个人", "个人"}[i]
 	a.Checked = now - int64(30+i*65)
 	if i == 0 {
-		a.Schedule = "06:00,16:00"
+		a.Schedule = defaultWarmupCron
 	}
+	a.Models = demoModels(a.Provider)
+	a.Model = pickLowestModel(a.Provider, a.Models)
 	for j := 24; j >= 0; j-- {
 		at := a.Checked - int64(j*3600)
 		v := min(100, []int{86, 72, 38, 94}[i]+(j*3+i)%13-i)

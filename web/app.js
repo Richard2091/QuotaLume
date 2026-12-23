@@ -68,6 +68,12 @@ function icon(a) {
     : '<span class="icon">' + logo(1, 24) + "</span>";
 }
 const brand = (a) => (a.Provider === "gemini" ? "Antigravity" : "ChatGPT");
+const isCron = (s) => !!s && s.trim().split(/\s+/).length === 5;
+const formatSchedule = (s) => {
+  if (!s) return "未开启";
+  if (isCron(s)) return s;
+  return s.split(",")[0] + (s.includes(",") ? " +" + (s.split(",").length - 1) : "");
+};
 const identity = (a) =>
   '<div class="identity">' +
   icon(a) +
@@ -213,14 +219,9 @@ function row(a, i) {
     period(a, "每周") +
     '<button class="plan" data-edit="' +
     i +
-    '" title="编辑预热计划">' +
+    '" title="配置预热计划与模型">' +
     clock +
-    (a.Schedule
-      ? esc(a.Schedule.split(",")[0]) +
-        (a.Schedule.includes(",")
-          ? " +" + (a.Schedule.split(",").length - 1)
-          : "")
-      : "未开启") +
+    esc(formatSchedule(a.Schedule)) +
     "</button>" +
     '<span class="dot ' +
     (status === "正常" ? "" : "warn") +
@@ -505,11 +506,17 @@ function render() {
           (a, i) =>
             '<div class="row list">' +
             identity(a) +
-            "<span>" +
-            esc(a.Schedule.replaceAll(",", "  ·  ") || "未启用") +
-            '</span><button data-edit="' +
+            '<span class="sched-meta">' +
+            (a.Schedule
+              ? isCron(a.Schedule)
+                ? "<code>" + esc(a.Schedule) + "</code>"
+                : esc(a.Schedule.replaceAll(",", "  ·  "))
+              : "未启用") +
+            ' <small class="planBadge">' +
+            esc(a.Model || "自动最低") +
+            '</small></span><button data-edit="' +
             i +
-            '">设置计划</button></div>',
+            '">配置预热</button></div>',
         )
         .join("") +
       "</article>";
@@ -608,7 +615,7 @@ async function send(path, Index, Schedule, extra = {}) {
             : r.status === 429
               ? "距离上次采集不足一分钟"
               : r.status === 400
-                ? "请输入最多四个不重复的有效时间"
+                ? "请输入有效的 5 段 Cron（如 0 6,16 * * *）或旧格式时间（如 06:00,16:00）"
                 : "请求失败，请稍后再试",
     );
 }
@@ -622,6 +629,72 @@ function modal(a, content) {
     content;
   if (!$("dialog").open) $("dialog").showModal();
   update();
+}
+function openScheduleModal(idx, expr, selectedModel) {
+  const a = state.Accounts[idx];
+  if (!a) return;
+  const list = a.Models || [];
+  const hasSelected =
+    !selectedModel || list.some((m) => m.ID === selectedModel);
+  const opts =
+    '<option value="" ' +
+    (!selectedModel ? "selected" : "") +
+    ">自动（使用最低消耗模型）</option>" +
+    list
+      .map(
+        (m) =>
+          '<option value="' +
+          esc(m.ID) +
+          '" ' +
+          (m.ID === selectedModel ? "selected" : "") +
+          ">" +
+          esc(m.Label && m.Label !== m.ID ? m.Label + " · " + m.ID : m.ID) +
+          "</option>",
+      )
+      .join("") +
+    (!hasSelected
+      ? '<option value="' +
+        esc(selectedModel) +
+        '" selected>' +
+        esc(selectedModel) +
+        "（当前）</option>"
+      : "");
+  const presets = [
+    ["每天 06:00 & 16:00", "0 6,16 * * *"],
+    ["每天 3 次", "0 7,13,19 * * *"],
+    ["工作日 08:00", "0 8 * * 1-5"],
+    ["关闭", ""],
+  ]
+    .map(
+      ([label, val]) =>
+        '<button type="button" data-cron-preset="' +
+        val +
+        '">' +
+        label +
+        "</button>",
+    )
+    .join("");
+  modal(
+    a,
+    '<h2>定时预热配置</h2><label>预热计划（Cron 表达式）<input id="sched-expr" aria-label="定时预热计划" placeholder="0 6,16 * * *" maxlength="64" value="' +
+      esc(expr || "") +
+      '"></label><div class="cron-presets">' +
+      presets +
+      '</div><div class="field-head"><span>预热模型</span><button type="button" class="outline mini" data-fetch-models="' +
+      idx +
+      '">刷新模型列表</button></div><select id="sched-model" aria-label="预热模型">' +
+      opts +
+      "</select><p>" +
+      (list.length
+        ? "已加载 " + list.length + " 个可用模型，预热统一使用低推理强度。"
+        : "尚未拉取模型列表，点击上方按钮获取真实可用模型。") +
+      "</p><p>支持标准 5 段 Cron（分 时 日 月 周，每日最多 24 次）或旧格式 <code>06:00,16:00</code>，清空即关闭。时区 " +
+      esc(state.Zone) +
+      '，预留 12 秒，已启动的五小时窗口自动跳过。</p><p id="error" class="warn"></p><button class="primary" data-save="' +
+      idx +
+      '">保存预热配置</button>',
+  );
+  enhance($("#sched-model"));
 }
 let oauthTimer = null,
   oauthState = { index: -1, binding: "", mode: "oauth", session: null, sig: "" };
@@ -856,14 +929,12 @@ document.addEventListener("click", async (e) => {
             : '<label>所属平台<select id="provider"><option value="codex">ChatGPT</option><option value="gemini">Antigravity</option></select></label>') +
           '<label>分组<input id="group" maxlength="24" placeholder="未分组" value="' +
           esc(a?.Group || "") +
-          '"></label><label>预热模型<input id="model" placeholder="留空使用默认模型" value="' +
-          esc(a ? a.Model : "gpt-6-luna") +
-          '"></label><p>请填写官方工具支持的轻量模型标识。预热统一使用低推理强度。</p>' +
+          '"></label>' +
           (a
             ? '<label class="toggle"><input type="checkbox" id="enabled" ' +
               (a.Disabled ? "" : "checked") +
               ">启用采集和已设置的计划</label>"
-            : "<p>创建后将自动弹出服务器 OAuth 登录窗口，完成登录后再启用采集。</p>") +
+            : "<p>创建后自动弹出登录窗口；登录完成将自动拉取可用模型并默认选择最低消耗模型，同时配置默认预热 Cron（<code>0 6,16 * * *</code>）。</p>") +
           (a?.Managed
             ? '<button type="button" class="outline full" data-oauth="' +
               i +
@@ -888,10 +959,6 @@ document.addEventListener("click", async (e) => {
             : ""),
       );
       if (!a) enhance($("#provider"));
-      if (!a)
-        $("#provider").onchange = (e) => {
-          $("#model").value = e.target.value === "codex" ? "gpt-6-luna" : "";
-        };
     }
     if ("delete" in d) {
       $("dialog").close();
@@ -980,7 +1047,7 @@ document.addEventListener("click", async (e) => {
         Binding: d.key,
         Name: del ? all[i].Name : $("#nickname").value,
         Group: $("#group")?.value.trim(),
-        Model: $("#model")?.value.trim(),
+        Model: i < 0 ? "" : all[i].Model,
         Provider: $("#provider")?.value,
         Disabled: !$("#enabled")?.checked,
         Purge: $("#purge")?.checked,
@@ -1045,26 +1112,57 @@ document.addEventListener("click", async (e) => {
       );
     }
     if ("edit" in d) {
-      const a = all[d.edit];
-      modal(
-        a,
-        '<h2>每日预热时间</h2><p>用逗号分隔，最多四次。清空即关闭。</p><input aria-label="每日预热时间" placeholder="06:00,16:00" maxlength="23" value="' +
-          esc(a.Schedule) +
-          '"><p>时区 ' +
-          esc(state.Zone) +
-          '。计划时间与重置后均预留 12 秒，已启动的五小时窗口会跳过。执行会消耗模型额度，无法保证启动新的重置周期。</p><p id="error" class="warn"></p><button class="primary" data-save="' +
-          d.edit +
-          '">保存计划</button>',
-      );
+      const idx = +d.edit;
+      const a = all[idx];
+      openScheduleModal(idx, a.Schedule, a.Model);
+    }
+    if ("cronPreset" in d) {
+      const input = $("#sched-expr");
+      if (input) input.value = d.cronPreset;
+      return;
+    }
+    if ("fetchModels" in d) {
+      const idx = +d.fetchModels;
+      const a = all[idx];
+      const keepExpr = $("#sched-expr")?.value ?? a.Schedule;
+      b.disabled = true;
+      b.textContent = "获取中…";
+      if ($("#error")) $("#error").textContent = "";
+      try {
+        const r = await fetch("/models", {
+          method: "POST",
+          headers: { "X-QuotaLume": "1", "Content-Type": "application/json" },
+          body: JSON.stringify({ Index: idx, Binding: a.Binding }),
+        });
+        if (r.status === 401) {
+          location.replace("/login");
+          return;
+        }
+        if (!r.ok) {
+          const msg = (await r.text()).trim();
+          throw Error(msg || "获取模型列表失败");
+        }
+        const data = await r.json();
+        a.Models = data.Models || [];
+        a.Model = data.Model || a.Model;
+        openScheduleModal(idx, keepExpr, a.Model);
+        toast("已获取 " + a.Models.length + " 个可用模型");
+      } catch (err) {
+        b.disabled = false;
+        b.textContent = "刷新模型列表";
+        if ($("#error")) $("#error").textContent = err.message;
+      }
+      return;
     }
     if ("save" in d) {
       await send(
         "/schedule",
         +d.save,
-        $("#modal input").value.replaceAll("，", ",").replace(/\s/g, ""),
+        ($("#sched-expr")?.value || "").trim(),
+        { Model: $("#sched-model")?.value || "", SetModel: true },
       );
       $("dialog").close();
-      toast("计划已保存");
+      toast("预热配置已保存");
       await load();
     }
     if (b.id === "all" || "refresh" in d) {

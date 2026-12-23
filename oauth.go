@@ -528,6 +528,14 @@ func (s *Server) startOAuth(index int, binding, mode string) (oauthView, int, st
 			sess.stdin = nil
 		}
 		if waitErr == nil && sess.status != "canceled" {
+			// 登录成功后自动拉取可用模型并默认选择最低消耗模型（失败不阻塞登录成功状态）。
+			s.Unlock()
+			fetchedModels, fetchErr := listModels(p)
+			s.Lock()
+			if sess.stdin != nil {
+				_ = sess.stdin.Close()
+				sess.stdin = nil
+			}
 			sess.status = "succeeded"
 			sess.message = "官方登录成功"
 			sess.authURL = ""
@@ -536,7 +544,17 @@ func (s *Server) startOAuth(index int, binding, mode string) (oauthView, int, st
 			sess.needsInput = false
 			if acc := s.accountByBindingLocked(sess.binding); acc != nil {
 				acc.Problem = ""
-				s.event(acc, "网页完成官方登录")
+				note := "网页完成官方登录"
+				if fetchErr == nil && len(fetchedModels) > 0 {
+					acc.Models = fetchedModels
+					if acc.Model == "" {
+						acc.Model = pickLowestModel(acc.Provider, fetchedModels)
+					}
+					if acc.Model != "" {
+						note += "；已自动选取预热模型 " + acc.Model
+					}
+				}
+				s.event(acc, note)
 				s.version++
 				_ = s.save()
 			}

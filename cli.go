@@ -21,7 +21,191 @@ type Limit struct {
 	Reset int64
 }
 
+type ModelOption struct {
+	ID    string
+	Label string
+}
+
 var invalid = errors.New("未获得有效额度")
+
+func parseCodexModels(b []byte) []ModelOption {
+	var r struct {
+		Data []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"displayName"`
+			Hidden      bool   `json:"hidden"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(b, &r) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []ModelOption
+	for _, m := range r.Data {
+		id := strings.TrimSpace(m.ID)
+		if m.Hidden || id == "" || !modelID.MatchString(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		label := strings.TrimSpace(m.DisplayName)
+		if label == "" {
+			label = id
+		}
+		out = append(out, ModelOption{ID: id, Label: label})
+	}
+	return out
+}
+
+func parseAgyModels(b []byte) []ModelOption {
+	clean := stripANSI(string(b))
+	seen := map[string]bool{}
+	var out []ModelOption
+	for _, line := range strings.Split(clean, "\n") {
+		line = strings.TrimSpace(line)
+		id, label, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		id = strings.TrimSpace(id)
+		label = strings.TrimSpace(label)
+		if id == "" || !modelID.MatchString(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if label == "" {
+			label = id
+		}
+		out = append(out, ModelOption{ID: id, Label: label})
+	}
+	return out
+}
+
+func pickLowestModel(provider string, list []ModelOption) string {
+	_ = provider
+	if len(list) == 0 {
+		return ""
+	}
+	scoreModel := func(m ModelOption) int {
+		s := strings.ToLower(m.ID + " " + m.Label)
+		base := 45
+		switch {
+		case strings.Contains(s, "flash-lite") || strings.Contains(s, "flash_lite") || strings.Contains(s, "nano") || strings.Contains(s, "lite") || strings.Contains(s, "micro"):
+			base = 10
+		case strings.Contains(s, "flash") || strings.Contains(s, "mini") || strings.Contains(s, "luna") || strings.Contains(s, "haiku") || strings.Contains(s, "spark") || strings.Contains(s, "hydrogen") || strings.Contains(s, "small"):
+			base = 20
+		case strings.Contains(s, "helium") || strings.Contains(s, "carbon") || strings.Contains(s, "sol") || strings.Contains(s, "terra"):
+			base = 30
+		case strings.Contains(s, "sonnet"):
+			base = 40
+		case strings.Contains(s, "neon") || strings.Contains(s, "astra") || strings.Contains(s, "pro"):
+			base = 50
+		case strings.Contains(s, "opus") || strings.Contains(s, "orchestrator") || strings.Contains(s, "ultra"):
+			base = 60
+		}
+		effort := 2
+		switch {
+		case strings.Contains(s, "-low") || strings.Contains(s, "(low)"):
+			effort = 0
+		case strings.Contains(s, "-medium") || strings.Contains(s, "(medium)"):
+			effort = 3
+		case strings.Contains(s, "-high") || strings.Contains(s, "(high)"):
+			effort = 6
+		case strings.Contains(s, "-xhigh") || strings.Contains(s, "(xhigh)"):
+			effort = 8
+		}
+		return base + effort
+	}
+	bestID := list[0].ID
+	bestScore := scoreModel(list[0])
+	for _, m := range list[1:] {
+		sc := scoreModel(m)
+		// 同分时偏好靠后的条目（通常为更轻量或更低成本的旧代际模型，如 gpt-5.6-luna）。
+		if sc <= bestScore {
+			bestScore = sc
+			bestID = m.ID
+		}
+	}
+	return bestID
+}
+
+func demoModels(provider string) []ModelOption {
+	if provider == "gemini" {
+		return []ModelOption{
+			{ID: "gemini-4-neon-high", Label: "Gemini Neon (High)"},
+			{ID: "gemini-4-carbon-medium", Label: "Gemini Carbon (Medium)"},
+			{ID: "gemini-4-hydrogen-low", Label: "Gemini Hydrogen (Low)"},
+		}
+	}
+	return []ModelOption{
+		{ID: "gpt-6.3-astra", Label: "GPT-6.3-Astra"},
+		{ID: "gpt-6.2-sol", Label: "GPT-6.2-Sol"},
+		{ID: "gpt-6-luna", Label: "GPT-6-Luna"},
+		{ID: "gpt-5.6-luna", Label: "GPT-5.6-Luna"},
+	}
+}
+
+func listModels(p Profile) ([]ModelOption, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	if p.Provider == "gemini" {
+		b, err := command(ctx, p, "models").Output()
+		if err != nil {
+			return nil, err
+		}
+		list := parseAgyModels(b)
+		if len(list) == 0 {
+			return nil, invalid
+		}
+		return list, nil
+	}
+	cmd := command(ctx, p, "app-server")
+	in, e := cmd.StdinPipe()
+	if e != nil {
+		return nil, e
+	}
+	out, e := cmd.StdoutPipe()
+	if e != nil {
+		return nil, e
+	}
+	if e = cmd.Start(); e != nil {
+		return nil, e
+	}
+	defer func() { in.Close(); cancel(); cmd.Wait() }()
+	enc := json.NewEncoder(in)
+	scan := bufio.NewScanner(out)
+	scan.Buffer(nil, 4<<20)
+	rpc := func(id int, method string, params any) (json.RawMessage, error) {
+		if err := enc.Encode(map[string]any{"id": id, "method": method, "params": params}); err != nil {
+			return nil, err
+		}
+		for scan.Scan() {
+			var msg struct {
+				ID     int
+				Result json.RawMessage
+			}
+			if json.Unmarshal(scan.Bytes(), &msg) == nil && msg.ID == id {
+				return msg.Result, nil
+			}
+		}
+		return nil, invalid
+	}
+	init, e := rpc(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "quotalume", "version": "0.3.0"}})
+	if e != nil || len(init) == 0 {
+		return nil, invalid
+	}
+	if e = enc.Encode(map[string]string{"method": "initialized"}); e != nil {
+		return nil, e
+	}
+	data, e := rpc(2, "model/list", map[string]any{})
+	if e != nil {
+		return nil, e
+	}
+	list := parseCodexModels(data)
+	if len(list) == 0 {
+		return nil, invalid
+	}
+	return list, nil
+}
 
 func parseCodex(b []byte) ([]Limit, error) {
 	type window struct {
@@ -215,7 +399,7 @@ func planName(b []byte) string {
 	}
 	return ""
 }
-func probe(p Profile, plan *string) ([]Limit, error) {
+func probe(p Profile, plan *string, models *[]ModelOption) ([]Limit, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	if p.Provider == "gemini" {
@@ -224,6 +408,11 @@ func probe(p Profile, plan *string) ([]Limit, error) {
 			return nil, err
 		}
 		*plan = planName(b)
+		if models != nil && len(*models) == 0 {
+			if list, merr := listModels(p); merr == nil && len(list) > 0 {
+				*models = list
+			}
+		}
 		return parseAgy(b)
 	}
 	cmd := command(ctx, p, "app-server")
@@ -272,6 +461,13 @@ func probe(p Profile, plan *string) ([]Limit, error) {
 	if *plan == "" {
 		if data, e := rpc(3, "account/read", map[string]bool{"refreshToken": false}); e == nil {
 			*plan = planName(data)
+		}
+	}
+	if models != nil {
+		if data, e := rpc(4, "model/list", map[string]any{}); e == nil {
+			if list := parseCodexModels(data); len(list) > 0 {
+				*models = list
+			}
 		}
 	}
 	return parseCodex(b)

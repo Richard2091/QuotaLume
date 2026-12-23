@@ -1317,6 +1317,45 @@ details[open] summary {
   cursor: pointer;
   padding: 4px 0;
 }
+.cron-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -4px 0 14px;
+}
+.cron-presets button {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+}
+.cron-presets button:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--soft);
+}
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.outline.mini {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.sched-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 @media (max-width: 680px) {
   #pager {
     gap: 8px;

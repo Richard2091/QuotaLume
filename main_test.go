@@ -148,7 +148,8 @@ esac
 		t.Fatal(e)
 	}
 	var plan string
-	l, e := probe(Profile{"样例", "codex", dir}, &plan)
+	var models []ModelOption
+	l, e := probe(Profile{"样例", "codex", dir}, &plan, &models)
 	if e != nil || len(l) != 1 || l[0].Left != 78 || plan != "Pro Max" {
 		t.Fatal(l, e)
 	}
