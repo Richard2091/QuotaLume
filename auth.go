@@ -82,7 +82,7 @@ func (l *logins) allow(w http.ResponseWriter, r *http.Request, password string) 
 		return false
 	}
 	if r.Method == "GET" {
-		if path == "/style.css" || path == "/login.js" {
+		if path == "/style.css" || path == "/login.js" || path == "/favicon.svg" {
 			return true
 		}
 		if path == "/login" || path == "/login.html" {
