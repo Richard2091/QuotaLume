@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"flag"
@@ -37,6 +36,7 @@ type Event struct {
 	Name, Text string
 }
 type Account struct {
+	Plan                                       string
 	Group                                      string
 	Managed, Disabled                          bool
 	Model                                      string
@@ -125,6 +125,7 @@ func (s *Server) start(i int, slot time.Time) bool {
 		defer func() { <-s.gate }()
 		var l []Limit
 		var err error
+		var plan string
 		msg := "额度采集成功"
 		if s.Demo {
 			time.Sleep(650 * time.Millisecond)
@@ -134,7 +135,7 @@ func (s *Server) start(i int, slot time.Time) bool {
 			msg = "演示数据已刷新"
 		} else {
 			p := s.config.Profiles[i]
-			l, err = probe(p)
+			l, err = probe(p, &plan)
 			if scheduled {
 				s.Lock()
 				if err != nil {
@@ -160,7 +161,7 @@ func (s *Server) start(i int, slot time.Time) bool {
 						a.record(time.Now().Unix(), before)
 						s.Unlock()
 						time.Sleep(6 * time.Second)
-						l, err = probe(p)
+						l, err = probe(p, &plan)
 						if err == nil {
 							msg = compare(before, l) + note
 						} else {
@@ -182,6 +183,9 @@ func (s *Server) start(i int, slot time.Time) bool {
 				msg = a.Problem
 			}
 		} else {
+			if !s.Demo {
+				a.Plan = plan
+			}
 			a.record(a.Checked, l)
 		}
 		s.event(a, msg)
@@ -218,6 +222,7 @@ func valid(str string) bool {
 	return true
 }
 func (s *Server) handler(password, host string) http.Handler {
+	auth := logins{sessions: make(map[string]time.Time)}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
@@ -227,13 +232,8 @@ func (s *Server) handler(password, host string) http.Handler {
 			fail(403)
 			return
 		}
-		if password != "" {
-			_, pass, ok := r.BasicAuth()
-			if !ok || subtle.ConstantTimeCompare([]byte(pass), []byte(password)) != 1 {
-				w.Header().Set("WWW-Authenticate", `Basic realm="QuotaLume"`)
-				fail(401)
-				return
-			}
+		if password != "" && !auth.allow(w, r, password) {
+			return
 		}
 		if r.Method == "GET" {
 			if r.URL.Path == "/state" {
@@ -386,6 +386,7 @@ func (s *Server) setup(c Config, demo bool) {
 }
 func (s *Server) seed(a *Account, i int) {
 	now := time.Now().Unix()
+	a.Plan = []string{"Plus", "Google AI Pro", "Pro", "Google AI Ultra"}[i]
 	a.Group = []string{"工作", "工作", "个人", "个人"}[i]
 	a.Checked = now - int64(30+i*65)
 	if i == 0 {

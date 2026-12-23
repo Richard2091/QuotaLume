@@ -73,7 +73,9 @@ const identity = (a) =>
   icon(a) +
   "<div><b>" +
   esc(a.Name) +
-  "</b><br><small>" +
+  '</b> <span class="planBadge">' +
+  esc(a.Plan || "未识别") +
+  "</span><br><small>" +
   brand(a) +
   (a.Group ? " · " + esc(a.Group) : "") +
   "</small></div></div>";
@@ -263,7 +265,7 @@ function match(a) {
     filters[filter][1](a) &&
     (!selectedStatus || statusOf(a) === selectedStatus) &&
     (!selectedGroup || (a.Group || "未分组") === selectedGroup) &&
-    [a.Name, brand(a), a.Provider, a.Binding, a.Group]
+    [a.Name, brand(a), a.Provider, a.Binding, a.Group, a.Plan]
       .join(" ")
       .toLowerCase()
       .includes(query.trim().toLowerCase())
@@ -294,7 +296,7 @@ function toolbar(all) {
   return (
     '<div class="tools"><label class="search">' +
     svg("M18 18l4 4M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0") +
-    '<input id="search" type="search" aria-label="搜索账号" placeholder="搜索账号名称或编号" value="' +
+    '<input id="search" type="search" aria-label="搜索账号" placeholder="搜索账号、编号或套餐" value="' +
     esc(query) +
     '"></label>' +
     '<details class="types"><summary>' +
@@ -393,13 +395,13 @@ function rows() {
       return dir * (x - y);
     });
   }
+  const start = paginate(data.length);
+  $("#table").classList.toggle("vacant", !data.length);
   $("#results").innerHTML =
-    data.map(({ a, i }) => row(a, i)).join("") ||
-    (filter === 3
-      ? '<div class="title">Claude 暂未接入，当前不支持额度采集与预热。</div>'
-      : '<div class="title">没有匹配的账号，请调整筛选或点击「新增账号」</div>');
-  $("#count").textContent =
-    "显示 " + data.length + " / " + state.Accounts.length + " 个账号";
+    data
+      .slice(start, start + size)
+      .map(({ a, i }) => row(a, i))
+      .join("") || emptyAccounts();
   update();
 }
 function sortButton(label, id) {
@@ -420,6 +422,7 @@ function render() {
     $$(".period i").map((el) => [el.dataset.key, el.style.width]),
   );
   const all = state.Accounts;
+  $("#logout").hidden = state.Demo;
   $("#mode").textContent = state.Demo ? "演示模式" : "服务在线";
   $("#top").innerHTML =
     "<div><h1>" +
@@ -434,7 +437,11 @@ function render() {
       "最近 200 条记录 · " + esc(state.Zone),
     ][page] +
     "</p></div>" +
-    (page === 0 ? '<button data-add class="primary">＋ 新增账号</button>' : "");
+    (page === 0 && all.length
+      ? '<div class="actions"><div class="desktopSort">' +
+        sortButton("最近重置", 3) +
+        '</div><button data-add class="primary">＋ 新增账号</button></div>'
+      : "");
   if (page === 0) {
     const focused = document.activeElement.id === "search",
       caret = $("#search")?.selectionStart;
@@ -448,19 +455,22 @@ function render() {
       sortButton("5 小时", 1) +
       sortButton("每周", 2) +
       sortButton("重置时间", 3) +
-      '</div><div id="results"></div><footer><span id="count"></span><div class="desktopSort">' +
-      sortButton("按最近重置排序", 3) +
-      "</div><small>倒计时表示各窗口距离重置的时间</small></footer></article>";
+      '</div><div id="results"></div><footer id="pager"></footer></article>';
+    enhance($("#status"));
+    enhance($("#groups"));
     $("#status").onchange = (e) => {
       selectedStatus = e.target.value;
+      current = 1;
       rows();
     };
     $("#groups").onchange = (e) => {
       selectedGroup = e.target.value;
+      current = 1;
       rows();
     };
     $("#clear").onclick = () => {
       query = selectedStatus = selectedGroup = "";
+      current = 1;
       filter = 0;
       render();
     };
@@ -475,6 +485,7 @@ function render() {
     layout();
     $("#search").oninput = (e) => {
       query = e.target.value;
+      current = 1;
       rows();
     };
     if (focused) {
@@ -550,11 +561,15 @@ async function load() {
   loading = true;
   try {
     const r = await fetch("/state", { headers: { "If-None-Match": tag } });
+    if (r.status === 401) {
+      location.replace("/login");
+      return;
+    }
     if (r.status === 304) return;
     if (!r.ok) throw Error();
     const raw = await r.text();
     if (raw !== last) {
-      if ($("dialog").open) return;
+      if ($("dialog").open || $("details[open]")) return;
       state = JSON.parse(raw);
       state.Accounts ??= [];
       render();
@@ -578,6 +593,10 @@ async function send(path, Index, Schedule, extra = {}) {
       ...extra,
     }),
   });
+  if (r.status === 401) {
+    location.replace("/login");
+    throw Error("登录已过期");
+  }
   if (!r.ok)
     throw Error(
       r.status === 409
@@ -623,6 +642,10 @@ document.addEventListener("click", async (e) => {
   const d = b.dataset,
     all = state.Accounts;
   try {
+    if (b.classList.contains("reset")) {
+      $("#clear").click();
+      return;
+    }
     if ("close" in d) $("dialog").close();
     if ("add" in d || "user" in d) {
       const i = "add" in d ? -1 : +d.user,
@@ -667,6 +690,7 @@ document.addEventListener("click", async (e) => {
             ? '<button class="remove" data-delete="' + i + '">移除账号</button>'
             : ""),
       );
+      if (!a) enhance($("#provider"));
       if (!a)
         $("#provider").onchange = (e) => {
           $("#model").value = e.target.value === "codex" ? "gpt-6-luna" : "";
@@ -698,6 +722,7 @@ document.addEventListener("click", async (e) => {
       });
       $("dialog").close();
       if (i < 0) {
+        current = 1;
         filter = 0;
         query = selectedStatus = selectedGroup = "";
         sort = 0;
@@ -712,6 +737,7 @@ document.addEventListener("click", async (e) => {
       await load();
     }
     if ("sort" in d) {
+      current = 1;
       const id = +d.sort;
       if (sort === id && dir === -1) {
         sort = 0;
@@ -723,6 +749,7 @@ document.addEventListener("click", async (e) => {
       render();
     }
     if ("filter" in d) {
+      current = 1;
       filter = +d.filter;
       render();
     }
@@ -794,6 +821,19 @@ document.addEventListener("click", async (e) => {
     else toast(err.message);
   }
 });
+$("#logout").onclick = async () => {
+  try {
+    const r = await fetch("/logout", {
+      method: "POST",
+      headers: { "X-QuotaLume": "1" },
+    });
+    if (r.ok || r.status === 401) {
+      location.replace("/login");
+      return;
+    }
+  } catch {}
+  toast("退出失败，请重试");
+};
 load();
 setInterval(update, 1000);
 setInterval(() => {

@@ -61,7 +61,13 @@ func TestAccessAndPersistence(t *testing.T) {
 	}{
 		{"example.org", "test-only", "1", 403}, {"localhost:8787", "", "1", 401}, {"localhost:8787", "test-only", "", 403}, {"localhost:8787", "test-only", "1", 204}} {
 		r := httptest.NewRequest("POST", "http://"+v.host+"/schedule", strings.NewReader(`{"Index":0,"Binding":"`+s.Accounts[0].Binding+`","Schedule":"06:00"}`))
-		r.SetBasicAuth("user", v.pass)
+		if v.pass != "" {
+			login := httptest.NewRequest("POST", "http://localhost:8787/login", strings.NewReader(`{"Username":"admin","Password":"test-only"}`))
+			login.Header.Set("X-QuotaLume", "1")
+			reply := httptest.NewRecorder()
+			h.ServeHTTP(reply, login)
+			r.AddCookie(reply.Result().Cookies()[0])
+		}
 		r.Header.Set("X-QuotaLume", v.header)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -99,7 +105,7 @@ fi
 	}
 	s := &Server{file: filepath.Join(dir, "state")}
 	s.setup(Config{Profiles: []Profile{{"示例", "gemini", dir}}, Zone: "UTC", Interval: 30}, false)
-	now := time.Now().UTC().Add(-time.Minute)
+	now := time.Now().UTC().Add(-time.Minute).Truncate(time.Minute).Add(slack)
 	s.Accounts[0].Schedule = now.Format("15:04")
 	s.tick(now)
 	for i := 0; i < 150; i++ {
@@ -133,12 +139,17 @@ read -r request
 case "$request" in
  *account/rateLimits/read*) echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":22}}}}';;
 esac
+read -r account
+case "$account" in
+ *account/read*) echo '{"id":3,"result":{"account":{"type":"chatgpt","planType":"promax"}}}';;
+esac
 `), 0700)
 	if e != nil {
 		t.Fatal(e)
 	}
-	l, e := probe(Profile{"样例", "codex", dir})
-	if e != nil || len(l) != 1 || l[0].Left != 78 {
+	var plan string
+	l, e := probe(Profile{"样例", "codex", dir}, &plan)
+	if e != nil || len(l) != 1 || l[0].Left != 78 || plan != "Pro Max" {
 		t.Fatal(l, e)
 	}
 }

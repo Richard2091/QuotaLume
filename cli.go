@@ -151,7 +151,71 @@ func command(ctx context.Context, p Profile, args ...string) *exec.Cmd {
 	cmd.WaitDelay = 2 * time.Second
 	return cmd
 }
-func probe(p Profile) ([]Limit, error) {
+
+// 仅读取官方返回的明确套餐字段，忽略邮箱、标识符和未知枚举。
+func planName(b []byte) string {
+	var data map[string]any
+	if json.Unmarshal(b, &data) != nil {
+		return ""
+	}
+	for _, path := range []string{"account", "rateLimits", "rateLimitsByLimitId.codex", "command.data", "data", ""} {
+		node := data
+		if path != "" {
+			for _, k := range strings.Split(path, ".") {
+				node, _ = node[k].(map[string]any)
+			}
+		}
+		for _, k := range []string{"planType", "plan_type", "subscriptionTier", "subscription_tier", "tier", "plan"} {
+			name, _ := node[k].(string)
+			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "plus":
+				return "Plus"
+			case "pro":
+				return "Pro"
+			case "prolite", "pro_lite", "pro-lite":
+				return "Pro Lite"
+			case "promax", "pro_max", "pro-max":
+				return "Pro Max"
+			case "self_serve_business_prolite":
+				return "Business Pro Lite"
+			case "self_serve_business_usage_based":
+				return "Business 按量"
+			case "enterprise_cbp_automation":
+				return "Enterprise 自动化"
+			case "enterprise_cbp_usage_based":
+				return "Enterprise 按量"
+			case "edu_plus":
+				return "Edu Plus"
+			case "edu_pro":
+				return "Edu Pro"
+			case "sci":
+				return "Sci"
+			case "sci_plus":
+				return "Sci Plus"
+			case "free":
+				return "Free"
+			case "go":
+				return "Go"
+			case "team":
+				return "Team"
+			case "business":
+				return "Business"
+			case "enterprise":
+				return "Enterprise"
+			case "edu":
+				return "Edu"
+			case "google ai pro", "google_ai_pro":
+				return "Google AI Pro"
+			case "google ai ultra", "google_ai_ultra", "ultra":
+				return "Google AI Ultra"
+			case "google ai plus", "google_ai_plus":
+				return "Google AI Plus"
+			}
+		}
+	}
+	return ""
+}
+func probe(p Profile, plan *string) ([]Limit, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	if p.Provider == "gemini" {
@@ -159,6 +223,7 @@ func probe(p Profile) ([]Limit, error) {
 		if err != nil {
 			return nil, err
 		}
+		*plan = planName(b)
 		return parseAgy(b)
 	}
 	cmd := command(ctx, p, "app-server")
@@ -192,7 +257,7 @@ func probe(p Profile) ([]Limit, error) {
 		}
 		return nil, invalid
 	}
-	init, e := rpc(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "quotalume", "version": "0.1.0"}})
+	init, e := rpc(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "quotalume", "version": "0.3.0"}})
 	if e != nil || len(init) == 0 {
 		return nil, invalid
 	}
@@ -202,6 +267,12 @@ func probe(p Profile) ([]Limit, error) {
 	b, e := rpc(2, "account/rateLimits/read", map[string]any{})
 	if e != nil {
 		return nil, e
+	}
+	*plan = planName(b)
+	if *plan == "" {
+		if data, e := rpc(3, "account/read", map[string]bool{"refreshToken": false}); e == nil {
+			*plan = planName(data)
+		}
 	}
 	return parseCodex(b)
 }

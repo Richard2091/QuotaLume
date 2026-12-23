@@ -979,3 +979,290 @@ dialog button.remove {
     padding: 6px 4px;
   }
 }
+[hidden] {
+  display: none !important;
+}
+.signin {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 10% 12%, #6c91ff26, transparent 52%),
+    radial-gradient(ellipse at 87% 90%, #8a78fc22, transparent 48%), var(--bg);
+}
+.authbox {
+  width: min(100%, 404px);
+  padding: 36px 38px 40px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  box-shadow:
+    0 24px 78px #2344a614,
+    0 4px 14px #20439405;
+  animation: enter 0.45s ease-out;
+}
+.authbox strong {
+  margin-bottom: 32px;
+}
+.authbox h1 {
+  font-size: 24px;
+}
+.authbox form {
+  margin-top: 26px;
+}
+.authbox label {
+  display: block;
+  font-weight: 550;
+  margin: 16px 0 8px;
+}
+.authbox input {
+  margin: 0;
+  padding: 14px;
+  outline: 0;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+.authbox input:focus,
+.picker summary:focus-visible,
+.tools summary:focus-visible {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px #4566ef16;
+  outline: none;
+}
+.authbox .primary {
+  width: 100%;
+  height: 48px;
+  margin-top: 22px;
+  font-size: 15px;
+}
+.passbox {
+  position: relative;
+}
+.passbox input {
+  padding-right: 46px;
+}
+.passbox button {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.planBadge {
+  background: var(--soft);
+  color: var(--blue);
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  display: inline-block;
+  font-weight: 600;
+  vertical-align: 2px;
+}
+.picker {
+  position: relative;
+  min-width: 0;
+}
+.picker summary {
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--paper);
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  cursor: pointer;
+  transition: 0.2s;
+}
+.picker summary::-webkit-details-marker {
+  display: none;
+}
+.picker summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker summary svg,
+.types summary svg:last-child {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 0.22s ease;
+}
+.picker[open] summary svg,
+.types[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+details[open] summary {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px #4f67ef10;
+}
+.menu {
+  max-height: min(300px, 48dvh);
+  overflow: auto;
+  scrollbar-width: thin;
+  animation: drop 0.19s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-origin: top;
+}
+@keyframes drop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+.menu button {
+  min-height: 38px;
+  transition:
+    background 0.15s,
+    color 0.15s;
+  overflow-wrap: anywhere;
+}
+.picker .menu button svg:last-child {
+  margin-left: auto;
+  flex: none;
+}
+.menu button:focus-visible {
+  background: var(--soft);
+  outline: 1px solid var(--blue);
+}
+#modal .picker {
+  margin: 10px 0 16px;
+}
+#modal .picker summary {
+  padding: 12px;
+}
+#modal .menu {
+  top: 100%;
+  margin-top: 4px;
+}
+#pager {
+  gap: 14px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding: 14px 22px;
+}
+#pager > span {
+  margin-right: auto;
+}
+#pager summary {
+  height: 33px;
+  padding: 0 10px;
+}
+#pager .menu {
+  top: auto;
+  bottom: 40px;
+  right: 0;
+  width: 138px;
+  transform-origin: bottom;
+}
+.paging {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.paging button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 9px;
+}
+.paging button[aria-current] {
+  background: var(--soft);
+  color: var(--blue);
+  font-weight: 700;
+}
+.paging button:disabled {
+  cursor: default;
+  opacity: 0.42;
+}
+#table {
+  overflow: visible;
+}
+#table .head {
+  border-radius: 20px 20px 0 0;
+  border-top: 0;
+}
+#table.vacant .head,
+#table.vacant .mobileSort {
+  display: none;
+}
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+  min-height: clamp(310px, 48vh, 500px);
+  padding: 32px 20px;
+  animation: enter 0.32s ease-out;
+}
+.empty h2 {
+  margin: 16px 0 2px;
+}
+.empty button {
+  margin-top: 22px;
+}
+.empty .reset {
+  color: var(--blue);
+  background: var(--soft);
+}
+#logout {
+  font-size: 13px;
+  white-space: nowrap;
+}
+@media (max-width: 680px) {
+  #pager {
+    gap: 8px;
+    padding: 12px;
+    justify-content: space-between;
+  }
+  #pager .paging {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: center;
+  }
+  .tools .picker {
+    flex: 1 1 46%;
+  }
+  .tools .picker .menu {
+    width: 100%;
+    min-width: 0;
+  }
+  #logout {
+    padding: 6px;
+  }
+  .authbox {
+    padding: 28px 23px;
+  }
+  .signin {
+    padding: 14px;
+  }
+  .bar {
+    gap: 4px;
+  }
+  .bar strong {
+    font-size: 18px;
+    gap: 6px;
+  }
+  .bar strong svg {
+    width: 29px;
+  }
+  .bar #mode {
+    font-size: 11px;
+  }
+  .bar #theme {
+    padding: 4px;
+  }
+  #table .mobileSort {
+    padding-top: 14px;
+  }
+}
+@media (max-width: 380px) {
+  .bar:has(#logout:not([hidden])) #mode {
+    display: none;
+  }
+  .bar #theme {
+    margin-left: auto;
+  }
+}
