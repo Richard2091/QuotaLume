@@ -35,12 +35,39 @@ function theme(dark) {
 }
 theme(localStorage.dark === "true");
 $("#theme").onclick = () => theme(localStorage.dark !== "true");
+// Simple Icons 13.21.0 · CC0
+const paths = [
+  "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z",
+];
+function logo(n, size = 18) {
+  if (!n)
+    return svg("M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z", size);
+  if (n === 1)
+    return (
+      '<svg aria-hidden="true" viewBox="0 0 24 24" width="' +
+      size +
+      '" height="' +
+      size +
+      '"><path fill="currentColor" d="' +
+      paths[0] +
+      '"/></svg>'
+    );
+  return (
+    '<img alt="" width="' +
+    size +
+    '" height="' +
+    size +
+    '" src="/' +
+    (n === 2 ? "antigravity" : "claude") +
+    '.svg">'
+  );
+}
 function icon(a) {
   return a.Provider === "gemini"
-    ? '<span class="icon g"><svg width="25" height="25" viewBox="0 0 24 24"><path fill="#526bfa" d="M12 0Q14 10 24 12Q14 14 12 24Q10 14 0 12Q10 10 12 0"/></svg></span>'
-    : '<span class="icon">' + svg("M5 7l5 5-5 5M12 17h7", 23) + "</span>";
+    ? '<span class="icon g">' + logo(2, 26) + "</span>"
+    : '<span class="icon">' + logo(1, 24) + "</span>";
 }
-const brand = (a) => (a.Provider === "gemini" ? "Gemini" : "Codex");
+const brand = (a) => (a.Provider === "gemini" ? "Antigravity" : "ChatGPT");
 const identity = (a) =>
   '<div class="identity">' +
   icon(a) +
@@ -48,6 +75,7 @@ const identity = (a) =>
   esc(a.Name) +
   "</b><br><small>" +
   brand(a) +
+  (a.Group ? " · " + esc(a.Group) : "") +
   "</small></div></div>";
 const limits = (a) => a.History?.at(-1)?.Limits || [];
 const min = (l) => l.reduce((x, y) => (x && x.Left <= y.Left ? x : y), null);
@@ -157,19 +185,25 @@ function period(a, label) {
     "</div>"
   );
 }
-function row(a, i) {
+function statusOf(a) {
   const l = min(limits(a));
-  const status = a.Busy
-    ? "刷新中"
-    : a.Problem
-      ? "异常"
-      : !l
-        ? "待采集"
-        : l.Left === 0
-          ? "已耗尽"
-          : l.Left <= 40
-            ? "偏低"
-            : "正常";
+  const status = a.Disabled
+    ? "已暂停"
+    : a.Busy
+      ? "刷新中"
+      : a.Problem
+        ? "异常"
+        : !l
+          ? "待采集"
+          : l.Left === 0
+            ? "已耗尽"
+            : l.Left <= 40
+              ? "偏低"
+              : "正常";
+  return status;
+}
+function row(a, i) {
+  const status = statusOf(a);
   return (
     '<div class="row">' +
     identity(a) +
@@ -193,7 +227,7 @@ function row(a, i) {
     '</span><div class="actions"><button aria-label="刷新额度" data-refresh="' +
     i +
     '" ' +
-    (a.Busy ? "disabled" : "") +
+    (a.Busy || a.Disabled ? "disabled" : "") +
     ">" +
     refresh +
     '</button><button data-detail="' +
@@ -213,18 +247,136 @@ const soon = (a) =>
       .filter((t) => t > now()),
   );
 const filters = [
-  ["全部账号", () => true],
-  ["需关注", (a) => a.Problem || min(limits(a))?.Left <= 40],
-  ["一小时内重置", (a) => !a.Problem && soon(a) <= now() + 3600],
-  ["已启用预热", (a) => !!a.Schedule],
+  ["全部账号类型", () => true],
+  ["ChatGPT", (a) => a.Provider === "codex"],
+  ["Antigravity", (a) => a.Provider === "gemini"],
+  ["Claude", () => false],
 ];
+let selectedStatus = "",
+  selectedGroup = "";
+const columns = ["5 小时剩余", "每周剩余", "预热计划", "状态"];
+let hidden = JSON.parse(localStorage.getItem("hiddenV1") || "[]");
+function match(a) {
+  return (
+    filters[filter][1](a) &&
+    (!selectedStatus || statusOf(a) === selectedStatus) &&
+    (!selectedGroup || (a.Group || "未分组") === selectedGroup) &&
+    [a.Name, brand(a), a.Provider, a.Binding, a.Group]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase())
+  );
+}
+function toolbar(all) {
+  const groups = [...new Set(all.map((a) => a.Group || "未分组"))];
+  if (!groups.includes(selectedGroup)) selectedGroup = "";
+  const dropdown = (id, label, list, current) =>
+    '<select id="' +
+    id +
+    '" aria-label="' +
+    label +
+    '"><option value="">' +
+    label +
+    "</option>" +
+    list
+      .map(
+        (x) =>
+          "<option " +
+          (current === x ? "selected" : "") +
+          ">" +
+          esc(x) +
+          "</option>",
+      )
+      .join("") +
+    "</select>";
+  return (
+    '<div class="tools"><label class="search">' +
+    svg("M18 18l4 4M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0") +
+    '<input id="search" type="search" aria-label="搜索账号" placeholder="搜索账号名称或编号" value="' +
+    esc(query) +
+    '"></label>' +
+    '<details class="types"><summary>' +
+    logo(filter) +
+    filters[filter][0] +
+    svg("M6 9l6 6 6-6", 16) +
+    '</summary><div class="menu">' +
+    filters
+      .map(
+        ([name, p], i) =>
+          '<button data-filter="' +
+          i +
+          '" class="' +
+          (filter === i ? "on" : "") +
+          '">' +
+          logo(i) +
+          name +
+          "<small>" +
+          (i === 3 ? "未接入" : all.filter(p).length) +
+          "</small></button>",
+      )
+      .join("") +
+    "</div></details>" +
+    dropdown(
+      "status",
+      "全部状态",
+      ["正常", "偏低", "已耗尽", "异常", "待采集", "刷新中", "已暂停"],
+      selectedStatus,
+    ) +
+    dropdown("groups", "全部分组", groups, selectedGroup) +
+    '<button id="clear">清空筛选</button><details class="columns"><summary>' +
+    logo(0) +
+    '列设置</summary><div class="menu">' +
+    columns
+      .map(
+        (name, i) =>
+          '<label><input type="checkbox" data-col="' +
+          i +
+          '" ' +
+          (hidden.includes(i) ? "" : "checked") +
+          ">" +
+          name +
+          "</label>",
+      )
+      .join("") +
+    '</div></details><button id="all" title="刷新筛选结果" aria-label="刷新筛选结果">' +
+    refresh +
+    "</button></div>"
+  );
+}
+function layout() {
+  const table = $("#table");
+  columns.forEach((_, i) =>
+    table.classList.toggle("hide" + i, hidden.includes(i)),
+  );
+  table.style.setProperty(
+    "--cols",
+    [
+      "1.2fr",
+      ...["1.16fr", "1.16fr", ".75fr", ".53fr"].filter(
+        (_, i) => !hidden.includes(i),
+      ),
+      "80px",
+    ].join(" "),
+  );
+  localStorage.setItem("hiddenV1", JSON.stringify(hidden));
+}
+document.addEventListener("click", (e) => {
+  for (const d of $$("details[open]"))
+    if (!d.contains(e.target)) d.open = false;
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") for (const d of $$("details[open]")) d.open = false;
+});
 function rows() {
-  const data = state.Accounts.map((a, i) => ({ a, i })).filter(
-    ({ a }) =>
-      filters[filter][1](a) &&
-      (a.Name + " " + brand(a))
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
+  const data = state.Accounts.map((a, i) => ({ a, i })).filter(({ a }) =>
+    match(a),
+  );
+  $("#clear").disabled = !(query || selectedStatus || selectedGroup || filter);
+  $("#all").disabled =
+    !data.some(({ a }) => !a.Disabled) || state.Accounts.some((a) => a.Busy);
+  $("#all").classList.toggle(
+    "busy",
+    state.Accounts.some((a) => a.Busy),
   );
   if (sort) {
     const value = (a) =>
@@ -241,7 +393,9 @@ function rows() {
   }
   $("#results").innerHTML =
     data.map(({ a, i }) => row(a, i)).join("") ||
-    '<div class="title">没有匹配的账号</div>';
+    (filter === 3
+      ? '<div class="title">Claude 暂未接入，当前不支持额度采集与预热。</div>'
+      : '<div class="title">没有匹配的账号，可在「账号管理」中新增</div>');
   $("#count").textContent =
     "显示 " + data.length + " / " + state.Accounts.length + " 个账号";
   update();
@@ -267,52 +421,27 @@ function render() {
   $("#mode").textContent = state.Demo ? "演示模式" : "本地服务";
   $("#top").innerHTML =
     "<div><h1>" +
-    ["额度总览", "定时预热", "运行记录"][page] +
+    ["额度总览", "定时预热", "运行记录", "账号管理"][page] +
     "</h1><p>" +
     [
       "每 " +
         state.Interval +
         " 分钟采集 · 最近更新 " +
-        date(Math.max(...all.map((a) => a.Checked))),
+        date(Math.max(0, ...all.map((a) => a.Checked))),
       "每天按 " + esc(state.Zone) + " 时间执行，消耗真实额度",
       "最近 200 条记录 · " + esc(state.Zone),
+      state.Demo
+        ? "演示模式仅模拟账号操作，不会登录或调用模型"
+        : "在独立目录登录官方工具，完成后启用采集",
     ][page] +
     "</p></div>" +
-    (page === 0
-      ? '<button class="primary" id="all" ' +
-        (all.some((a) => a.Busy) ? "disabled" : "") +
-        ">" +
-        refresh +
-        (all.some((a) => a.Busy) ? "正在刷新" : "刷新全部") +
-        "</button>"
-      : "");
+    (page === 3 ? '<button data-add class="primary">＋ 新增账号</button>' : "");
   if (page === 0) {
     const focused = document.activeElement.id === "search",
       caret = $("#search")?.selectionStart;
     $("#view").innerHTML =
-      '<article><div class="title toolbar"><div class="filters">' +
-      filters
-        .map(
-          ([name, p], i) =>
-            '<button class="' +
-            (filter === i ? "on" : "") +
-            '" aria-pressed="' +
-            (filter === i) +
-            '" data-filter="' +
-            i +
-            '">' +
-            name +
-            " <b>" +
-            all.filter(p).length +
-            "</b></button>",
-        )
-        .join("") +
-      '</div><label class="search">' +
-      svg("M18 18l4 4M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0") +
-      '<input id="search" type="search" aria-label="搜索账号或平台" placeholder="搜索账号或平台" value="' +
-      esc(query) +
-      '"></label></div>' +
-      '<div class="row head"><div>账号名称</div>' +
+      toolbar(all) +
+      '<article id="table"><div class="row head"><div>账号名称</div>' +
       sortButton("5 小时剩余", 1) +
       sortButton("每周剩余", 2) +
       '<span class="trend">预热计划</span><span>状态</span><span>操作</span></div>' +
@@ -323,6 +452,28 @@ function render() {
       '</div><div id="results"></div><footer><span id="count"></span><div class="desktopSort">' +
       sortButton("按最近重置排序", 3) +
       "</div><small>倒计时表示各窗口距离重置的时间</small></footer></article>";
+    $("#status").onchange = (e) => {
+      selectedStatus = e.target.value;
+      rows();
+    };
+    $("#groups").onchange = (e) => {
+      selectedGroup = e.target.value;
+      rows();
+    };
+    $("#clear").onclick = () => {
+      query = selectedStatus = selectedGroup = "";
+      filter = 0;
+      render();
+    };
+    $$("[data-col]").forEach(
+      (c) =>
+        (c.onchange = () => {
+          const i = Number(c.dataset.col);
+          hidden = c.checked ? hidden.filter((n) => n !== i) : [...hidden, i];
+          layout();
+        }),
+    );
+    layout();
     $("#search").oninput = (e) => {
       query = e.target.value;
       rows();
@@ -351,6 +502,28 @@ function render() {
             '">设置计划</button></div>',
         )
         .join("") +
+      "</article>";
+  } else if (page === 3) {
+    $("#view").innerHTML =
+      "<article>" +
+      (all
+        .map(
+          (a, i) =>
+            '<div class="row list">' +
+            identity(a) +
+            "<div><b>" +
+            (a.Disabled ? "暂停中" : a.Problem ? "采集异常" : "已启用") +
+            "</b><p>" +
+            esc(a.Model || "默认模型") +
+            '</p></div><div class="actions"><button data-user="' +
+            i +
+            '">管理</button>' +
+            (a.Managed
+              ? '<button class="warn" data-delete="' + i + '">移除</button>'
+              : "") +
+            "</div></div>",
+        )
+        .join("") || '<div class="title">还没有账号，请先新增账号。</div>') +
       "</article>";
   } else {
     $("#view").innerHTML =
@@ -404,7 +577,9 @@ async function load() {
     if (!r.ok) throw Error();
     const raw = await r.text();
     if (raw !== last) {
+      if ($("dialog").open) return;
       state = JSON.parse(raw);
+      state.Accounts ??= [];
       render();
       last = raw;
       tag = r.headers.get("etag");
@@ -415,25 +590,36 @@ async function load() {
     loading = false;
   }
 }
-async function send(path, Index, Schedule) {
+async function send(path, Index, Schedule, extra = {}) {
   const r = await fetch(path, {
     method: "POST",
     headers: { "X-QuotaLume": "1", "Content-Type": "application/json" },
-    body: JSON.stringify({ Index, Schedule }),
+    body: JSON.stringify({
+      Index,
+      Schedule,
+      Binding: state.Accounts[Index]?.Binding,
+      ...extra,
+    }),
   });
   if (!r.ok)
     throw Error(
-      r.status === 429
-        ? "距离上次采集不足一分钟"
-        : r.status === 400
-          ? "请输入最多四个不重复的有效时间"
-          : "请求失败，请稍后再试",
+      r.status === 409
+        ? "有任务正在执行或账号已变化，请稍后重试"
+        : r.status === 507
+          ? "账号已移除，目录清理未完成"
+          : r.status === 400 && path !== "/schedule"
+            ? "请核对账号名称、重复昵称和模型标识"
+            : r.status === 429
+              ? "距离上次采集不足一分钟"
+              : r.status === 400
+                ? "请输入最多四个不重复的有效时间"
+                : "请求失败，请稍后再试",
     );
 }
 function modal(a, content) {
   $("#modal").innerHTML =
     '<div class="line">' +
-    identity(a) +
+    (a ? identity(a) : "<h2>新增账号</h2>") +
     '<button aria-label="关闭" data-close>' +
     svg("M6 6l12 12M18 6L6 18") +
     "</button></div>" +
@@ -461,6 +647,84 @@ document.addEventListener("click", async (e) => {
     all = state.Accounts;
   try {
     if ("close" in d) $("dialog").close();
+    if ("add" in d || "user" in d) {
+      const i = "add" in d ? -1 : +d.user,
+        a = all[i];
+      modal(
+        a,
+        '<label>账号昵称<input id="nickname" maxlength="30" ' +
+          (a && !a.Managed ? "readonly" : "") +
+          ' value="' +
+          esc(a?.Name || "") +
+          '"></label>' +
+          (a
+            ? ""
+            : '<label>所属平台<select id="provider"><option value="codex">ChatGPT</option><option value="gemini">Antigravity</option></select></label>') +
+          '<label>分组<input id="group" maxlength="24" placeholder="未分组" value="' +
+          esc(a?.Group || "") +
+          '"></label><label>预热模型<input id="model" placeholder="留空使用默认模型" value="' +
+          esc(a ? a.Model : "gpt-6-luna") +
+          '"></label><p>请填写官方工具支持的轻量模型标识。预热统一使用低推理强度。</p>' +
+          (a
+            ? '<label class="toggle"><input type="checkbox" id="enabled" ' +
+              (a.Disabled ? "" : "checked") +
+              ">启用采集和已设置的计划</label>"
+            : "<p>新账号默认暂停，登录后请在管理中启用。</p>") +
+          (a?.Managed && !state.Demo
+            ? "<p>在服务主机上使用官方工具登录，账号目录编号</p><code>" +
+              esc(a.Binding) +
+              "</code><p>请在服务主机的独立账号目录中执行</p><code>" +
+              (a.Provider === "codex"
+                ? "codex login --device-auth"
+                : "agy login --no-browser") +
+              "</code>"
+            : "") +
+          '<p id="error" class="warn"></p><button class="primary" data-commit="' +
+          i +
+          '" data-key="' +
+          esc(a?.Binding || "") +
+          '">' +
+          (a ? "保存设置" : "创建账号") +
+          "</button>",
+      );
+      if (!a)
+        $("#provider").onchange = (e) => {
+          $("#model").value = e.target.value === "codex" ? "gpt-6-luna" : "";
+        };
+    }
+    if ("delete" in d) {
+      const a = all[d.delete];
+      modal(
+        a,
+        '<h2>移除此账号？</h2><p>将删除面板中的计划和额度历史。默认保留独立目录。</p><label class="toggle"><input type="checkbox" id="purge">同时永久删除此账号的本地登录文件与会话</label><p id="error" class="warn"></p><button class="primary" data-remove="' +
+          d.delete +
+          '" data-key="' +
+          esc(a.Binding) +
+          '">确认移除</button>',
+      );
+    }
+    if ("commit" in d || "remove" in d) {
+      const i = +(d.commit ?? d.remove),
+        del = "remove" in d;
+      await send(del ? "/remove" : i < 0 ? "/add" : "/account", i, undefined, {
+        Binding: d.key,
+        Name: del ? all[i].Name : $("#nickname").value,
+        Group: $("#group")?.value.trim(),
+        Model: $("#model")?.value.trim(),
+        Provider: $("#provider")?.value,
+        Disabled: !$("#enabled")?.checked,
+        Purge: $("#purge")?.checked,
+      });
+      $("dialog").close();
+      toast(
+        del
+          ? "账号已移除"
+          : i < 0
+            ? "账号已创建，请在管理中查看登录信息"
+            : "设置已保存",
+      );
+      await load();
+    }
     if ("sort" in d) {
       const id = +d.sort;
       if (sort === id && dir === -1) {
@@ -506,7 +770,7 @@ document.addEventListener("click", async (e) => {
           esc(a.Schedule) +
           '"><p>时区 ' +
           esc(state.Zone) +
-          '。执行会消耗模型额度，无法保证启动新的重置周期。</p><p id="error" class="warn"></p><button class="primary" data-save="' +
+          '。计划时间与重置后均预留 12 秒，已启动的五小时窗口会跳过。执行会消耗模型额度，无法保证启动新的重置周期。</p><p id="error" class="warn"></p><button class="primary" data-save="' +
           d.edit +
           '">保存计划</button>',
       );
@@ -522,7 +786,12 @@ document.addEventListener("click", async (e) => {
       await load();
     }
     if (b.id === "all" || "refresh" in d) {
-      const ids = b.id === "all" ? all.map((_, i) => i) : [+d.refresh];
+      const ids =
+        b.id === "all"
+          ? all
+              .map((_, i) => i)
+              .filter((i) => !all[i].Disabled && match(all[i]))
+          : [+d.refresh];
       const results = await Promise.allSettled(
         ids.map((i) => send("/refresh", i)),
       );

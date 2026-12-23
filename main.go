@@ -37,6 +37,10 @@ type Event struct {
 	Name, Text string
 }
 type Account struct {
+	Group                                      string
+	Managed, Disabled                          bool
+	Model                                      string
+	RetryAt                                    int64
 	Binding                                    string
 	Name, Provider, Schedule, LastRun, Problem string
 	Checked                                    int64
@@ -97,24 +101,21 @@ func smallest(l []Limit) Limit {
 func compare(before, after []Limit) string {
 	for _, x := range before {
 		for _, y := range after {
-			if x.Name == y.Name && y.Reset > x.Reset && y.Reset > time.Now().Unix() {
+			if short(x) && x.Name == y.Name && y.Reset > x.Reset && y.Reset > time.Now().Unix() {
 				return fmt.Sprintf("预热完成，%s 重置时间变化 %d → %d", x.Name, x.Reset, y.Reset)
 			}
 		}
 	}
 	return "预热完成，未观察到重置时间推迟"
 }
-func (s *Server) start(i int, scheduled bool) bool {
+func (s *Server) start(i int, slot time.Time) bool {
 	a := &s.Accounts[i]
 	if a.Busy {
 		return false
 	}
-	if scheduled {
-		a.LastRun = time.Now().In(s.zone).Format("2006-01-02 15:04")
-		if s.save() != nil {
-			a.Problem = "无法保存任务状态"
-			return false
-		}
+	scheduled := !slot.IsZero()
+	if a.Disabled {
+		return false
 	}
 	s.version++
 	oldStatus := alert(*a)
@@ -134,23 +135,37 @@ func (s *Server) start(i int, scheduled bool) bool {
 		} else {
 			p := s.config.Profiles[i]
 			l, err = probe(p)
-			if scheduled && err == nil {
-				switch {
-				case smallest(l).Left <= 0:
-					msg = "已跳过预热，存在耗尽的额度"
-				case warm(p) != nil:
-					msg = "预热失败，请检查命令行工具及登录状态"
-				default:
-					before := l
-					s.Lock()
-					a.record(time.Now().Unix(), before)
-					s.Unlock()
-					time.Sleep(4 * time.Second)
-					l, err = probe(p)
-					if err == nil {
-						msg = compare(before, l)
+			if scheduled {
+				s.Lock()
+				if err != nil {
+					a.RetryAt = time.Now().Unix() + 90
+					msg = "预热前查询失败，未发起对话"
+				} else {
+					msg, a.RetryAt = decide(l, time.Now(), slot)
+					if a.RetryAt == 0 {
+						a.LastRun = slot.Format("2006-01-02 15:04")
+					}
+				}
+				if s.save() != nil {
+					msg = "状态无法写入，跳过预热"
+				}
+				s.Unlock()
+				if msg == "" {
+					note, e := warm(p, a.Model)
+					if e != nil {
+						msg = "预热失败，请检查命令行工具及登录状态"
 					} else {
-						msg = "预热已执行，复查失败"
+						before := l
+						s.Lock()
+						a.record(time.Now().Unix(), before)
+						s.Unlock()
+						time.Sleep(6 * time.Second)
+						l, err = probe(p)
+						if err == nil {
+							msg = compare(before, l) + note
+						} else {
+							msg = "预热已执行，复查失败" + note
+						}
 					}
 				}
 			}
@@ -202,20 +217,6 @@ func valid(str string) bool {
 	}
 	return true
 }
-func (s *Server) tick(now time.Time) {
-	s.Lock()
-	defer s.Unlock()
-	if s.Demo {
-		return
-	}
-	now = now.In(s.zone)
-	for i, a := range s.Accounts {
-		scheduled := slices.Contains(strings.Split(a.Schedule, ","), now.Format("15:04")) && a.LastRun != now.Format("2006-01-02 15:04")
-		if scheduled || now.Unix()-a.Checked >= int64(s.Interval*60) {
-			s.start(i, scheduled)
-		}
-	}
-}
 func (s *Server) handler(password, host string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -257,7 +258,7 @@ func (s *Server) handler(password, host string) http.Handler {
 				fail(404)
 				return
 			}
-			w.Header().Set("Content-Type", map[string]string{".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript"}[filepath.Ext(path)])
+			w.Header().Set("Content-Type", map[string]string{".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}[filepath.Ext(path)])
 			w.Write(b)
 			return
 		}
@@ -265,29 +266,34 @@ func (s *Server) handler(password, host string) http.Handler {
 			fail(403)
 			return
 		}
-		var req struct {
-			Index    *int
-			Schedule string
-		}
+		var req request
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil || req.Index == nil {
 			fail(400)
 			return
 		}
 		s.Lock()
 		defer s.Unlock()
+		if r.URL.Path == "/add" || r.URL.Path == "/account" || r.URL.Path == "/remove" {
+			w.WriteHeader(s.manage(r.URL.Path, req))
+			return
+		}
 		i := *req.Index
 		if i < 0 || i >= len(s.Accounts) {
 			fail(400)
 			return
 		}
 		a := &s.Accounts[i]
+		if req.Binding != a.Binding || a.Busy {
+			fail(409)
+			return
+		}
 		switch r.URL.Path {
 		case "/refresh":
 			if !s.Demo && time.Now().Unix()-a.Checked < 60 {
 				fail(429)
 				return
 			}
-			if !s.start(i, false) {
+			if !s.start(i, time.Time{}) {
 				fail(409)
 				return
 			}
@@ -299,6 +305,7 @@ func (s *Server) handler(password, host string) http.Handler {
 			old := a.Schedule
 			s.version++
 			a.Schedule = req.Schedule
+			a.RetryAt = 0
 			if s.save() != nil {
 				a.Schedule = old
 				fail(500)
@@ -314,6 +321,7 @@ func (s *Server) handler(password, host string) http.Handler {
 func (s *Server) setup(c Config, demo bool) {
 	s.version = time.Now().UnixNano()
 	s.config = c
+	s.Accounts = []Account{}
 	s.gate = make(chan struct{}, 1)
 	zone, e := time.LoadLocation(c.Zone)
 	if e != nil || c.Zone == "" || c.Interval < 5 {
@@ -344,6 +352,8 @@ func (s *Server) setup(c Config, demo bool) {
 		names[p.Name] = true
 		a := Account{Name: p.Name, Provider: p.Provider}
 		if demo {
+			a.Binding = fmt.Sprintf("%032x", i+1)
+			a.Managed = true
 			s.seed(&a, i)
 		} else {
 			h, e := filepath.EvalSymlinks(p.Home)
@@ -361,9 +371,22 @@ func (s *Server) setup(c Config, demo bool) {
 		}
 		s.Accounts = append(s.Accounts, a)
 	}
+	for _, a := range old.Accounts {
+		if !a.Managed {
+			continue
+		}
+		if !managedID.MatchString(a.Binding) || names[a.Name] || !valid(a.Schedule) {
+			log.Fatal("托管账号配置冲突")
+		}
+		names[a.Name] = true
+		a.Busy = false
+		s.Accounts = append(s.Accounts, a)
+		s.config.Profiles = append(s.config.Profiles, Profile{a.Name, a.Provider, s.home(a.Binding)})
+	}
 }
 func (s *Server) seed(a *Account, i int) {
 	now := time.Now().Unix()
+	a.Group = []string{"工作", "工作", "个人", "个人"}[i]
 	a.Checked = now - int64(30+i*65)
 	if i == 0 {
 		a.Schedule = "06:00,16:00"
@@ -389,7 +412,7 @@ func main() {
 		c.Profiles = []Profile{{"晨光工作室", "codex", ""}, {"星轨实验室", "gemini", ""}, {"个人开发", "codex", ""}, {"设计空间", "gemini", ""}}
 	} else {
 		b, e := os.ReadFile(*file)
-		if e != nil || json.Unmarshal(b, &c) != nil || len(c.Profiles) == 0 {
+		if e != nil || json.Unmarshal(b, &c) != nil || c.Profiles == nil {
 			log.Fatal("请检查配置文件，或使用 -demo 预览")
 		}
 	}
@@ -406,7 +429,7 @@ func main() {
 	go func() {
 		for {
 			s.tick(time.Now())
-			time.Sleep(10 * time.Second)
+			time.Sleep(time.Second)
 		}
 	}()
 	log.Print("http://" + addr)

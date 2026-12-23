@@ -60,7 +60,7 @@ func TestAccessAndPersistence(t *testing.T) {
 		want               int
 	}{
 		{"example.org", "test-only", "1", 403}, {"localhost:8787", "", "1", 401}, {"localhost:8787", "test-only", "", 403}, {"localhost:8787", "test-only", "1", 204}} {
-		r := httptest.NewRequest("POST", "http://"+v.host+"/schedule", strings.NewReader(`{"Index":0,"Schedule":"06:00"}`))
+		r := httptest.NewRequest("POST", "http://"+v.host+"/schedule", strings.NewReader(`{"Index":0,"Binding":"`+s.Accounts[0].Binding+`","Schedule":"06:00"}`))
 		r.SetBasicAuth("user", v.pass)
 		r.Header.Set("X-QuotaLume", v.header)
 		w := httptest.NewRecorder()
@@ -99,10 +99,10 @@ fi
 	}
 	s := &Server{file: filepath.Join(dir, "state")}
 	s.setup(Config{Profiles: []Profile{{"示例", "gemini", dir}}, Zone: "UTC", Interval: 30}, false)
-	now := time.Now().UTC()
+	now := time.Now().UTC().Add(-time.Minute)
 	s.Accounts[0].Schedule = now.Format("15:04")
 	s.tick(now)
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 150; i++ {
 		time.Sleep(60 * time.Millisecond)
 		s.Lock()
 		busy := s.Accounts[0].Busy

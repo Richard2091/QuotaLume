@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -204,26 +205,55 @@ func probe(p Profile) ([]Limit, error) {
 	}
 	return parseCodex(b)
 }
-func warm(p Profile) error {
+
+var conversationID = regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+func warm(p Profile, model string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	const prompt = "请只回复数字 17 加 25 的结果，不使用任何工具。"
 	dir, e := os.MkdirTemp("", "ql-")
 	if e != nil {
-		return e
+		return "", e
 	}
 	defer os.RemoveAll(dir)
-	cmd := command(ctx, p, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config", prompt)
+	args := []string{"exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config", "--effort", "low"}
 	if p.Provider == "gemini" {
-		cmd = command(ctx, p, "-p", prompt)
+		args = []string{"--no-server", "--disable-slash-commands", "--log-file", filepath.Join(dir, "agy.log"), "--effort", "low", "--output-format", "json"}
 	}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if p.Provider == "gemini" {
+		args = append(args, "-p")
+	}
+	cmd := command(ctx, p, append(args, "Reply 42 only. No tools.")...)
 	cmd.Dir = dir
+	cmd.Env = append(cmd.Env, "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
 	b, e := cmd.Output()
 	if e != nil {
-		return e
+		return "", e
 	}
-	if !strings.Contains(string(b), "42") {
-		return invalid
+	if p.Provider == "codex" {
+		if strings.TrimSpace(string(b)) != "42" {
+			return "", invalid
+		}
+		return "", nil
 	}
-	return nil
+	var result struct {
+		ConversationID string
+		ID             string `json:"conversation_id"`
+	}
+	if json.Unmarshal(b, &result) != nil {
+		return "；无法确认会话编号，未清理", nil
+	}
+	if result.ID == "" {
+		result.ID = result.ConversationID
+	}
+	if !conversationID.MatchString(result.ID) {
+		return "；未获得会话编号，未清理", nil
+	}
+	if command(ctx, p, "conversations", "clean", "--yes", result.ID).Run() != nil {
+		return "；会话清理失败", nil
+	}
+	return "；已请求清理本次会话", nil
 }
